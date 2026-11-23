@@ -1,0 +1,10 @@
+# .gitignore - Build outputs only: objects, binaries, profiler and archive files.
+build/
+nbody_seq
+nbody_hybrid
+*_pg
+*_asan
+gmon.out
+*.o
+*.tar.gz
+__pycache__/
