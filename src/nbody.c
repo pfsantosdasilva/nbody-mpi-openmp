@@ -7,6 +7,7 @@
  * (for doubles) the value is finite; overflow is rejected and underflow to a
  * subnormal or zero is accepted, so every value the program prints can be read
  * back. See nbody.h for the file format.
+ * It also holds the force kernel and the time integration step (see nbody.h).
  */
 #include <ctype.h>
 #include <errno.h>
@@ -201,4 +202,45 @@ int nbody_write(const nbody_t *b, FILE *out)
         }
     }
     return 0;
+}
+
+void nbody_forces(const nbody_t *b, size_t first, size_t count, double *ax, double *ay)
+{
+    const size_t n = b->n;
+    const double *restrict m = b->m;
+    const double *restrict x = b->x;
+    const double *restrict y = b->y;
+    for (size_t k = 0; k < count; k++) {
+        const size_t i = first + k;
+        const double xi = x[i];
+        const double yi = y[i];
+        double sx = 0.0;
+        double sy = 0.0;
+        for (size_t j = 0; j < n; j++) {
+            if (j == i) {
+                continue;
+            }
+            const double dx = x[j] - xi;
+            const double dy = y[j] - yi;
+            const double r2 = dx * dx + dy * dy + NBODY_EPS2;
+            const double inv = 1.0 / (r2 * sqrt(r2));
+            const double s = NBODY_G * m[j] * inv;
+            sx += s * dx;
+            sy += s * dy;
+        }
+        ax[k] = sx;
+        ay[k] = sy;
+    }
+}
+
+void nbody_update(nbody_t *b, size_t first, size_t count, const double *ax, const double *ay,
+                  double dt)
+{
+    for (size_t k = 0; k < count; k++) {
+        const size_t i = first + k;
+        b->vx[i] += ax[k] * dt;
+        b->vy[i] += ay[k] * dt;
+        b->x[i] += b->vx[i] * dt;
+        b->y[i] += b->vy[i] * dt;
+    }
 }

@@ -2,9 +2,9 @@
 
 A 2D gravitational N-body program in C. It reads a set of bodies (mass, position,
 velocity) and the run parameters (number of steps and time step) from a text file,
-validates the input strictly and writes the state to standard output in the same
-format, with every number printed using `%.17g` so that outputs can be compared
-exactly with `diff` and fed back as input.
+validates the input strictly, advances the system N_STEPS time steps and writes the
+final state to standard output in the same format, with every number printed using
+`%.17g` so that outputs can be compared exactly with `diff` and fed back as input.
 
 Authors: Paulo Felipe Santos da Silva and Vinícius de Souza Oliveira. Licensed under MIT.
 
@@ -39,6 +39,41 @@ mass x y vx vy        (N lines)
 Same as the input: the header `N N_STEPS dt` followed by N lines `mass x y vx vy`, every
 floating-point value printed with `%.17g` (exact round trip).
 
+## Simulation
+
+SI units. The acceleration of body i is the sum over all other bodies j, always taken in the
+order j = 0 .. N-1:
+
+```
+d = r_j - r_i,  r2 = |d|^2 + EPS2,  a_i += G m_j d / (r2 sqrt(r2))
+```
+
+- `G = 6.67430e-11` and the Plummer softening `EPS2 = 1e12` m^2, a softening length of
+  1000 km (`NBODY_G`, `NBODY_EPS2` in `src/nbody.h`). The reference systems are clusters of
+  identical bodies about 1e8 m across; the softening, about 1 % of that size, keeps the
+  force finite in close encounters so that energy is conserved.
+- Each step first computes the accelerations of all bodies from the positions at the start of
+  the step, then updates every body with semi-implicit Euler: `v += a dt`, then `x += v dt`
+  (using the new velocity).
+- The output header keeps the `N_STEPS` and `dt` that were read, so an output file can be used
+  as the input of a continued run (set `N_STEPS` to the number of further steps).
+- Determinism: the sum for one body does not depend on any other body and always uses the same
+  order, so the result is bit-identical for a given input and can be compared with `diff`.
+
+## Physics checks
+
+```
+tools/energy.py state.txt
+tools/energy.py --compare initial.txt final.txt [--energy-tol 1e-2] [--momentum-tol 1e-12]
+```
+
+The first form prints kinetic, potential (pairwise, same `G` and softening as the C code) and
+total energy and the total momentum. The second prints the relative energy drift and the
+momentum change relative to `sum(m |v|)` of the initial state, and exits with status 1 if
+either is above its tolerance. It uses only the Python standard library and is O(N^2), meant
+for a few hundred bodies. `make test` runs it on a two-body circular orbit and on a random
+cluster of 100 identical bodies.
+
 ## Validation and exit status
 
 The program rejects, with one message on stderr and exit status 1: a missing or unreadable
@@ -47,3 +82,8 @@ in the integer fields, NaN, inf and values too large for a double, N outside its
 N_STEPS, `dt <= 0`, `mass <= 0`, and any extra data after the N bodies. A wrong number of
 arguments prints a usage message and exits with status 2. Values too small for a
 double are accepted as subnormal numbers or zero, so any output can be read back as input.
+
+## Development
+
+Written with Claude (Anthropic) as a coding assistant; design, review and results are
+the authors' own.

@@ -8,6 +8,12 @@
 # with status 1 and prints a message on stderr. It also checks the missing-file
 # case (status 1) and wrong argument counts (status 2, usage on stderr).
 # Prints PASS/FAIL per case and a summary; exits non-zero if any case fails.
+# Round trip: the output with N_STEPS set to 0 is reproduced exactly. Chaining: 40 steps
+# followed by 60 steps equals one run of 100 steps.
+# Physics checks: a zero-step run reproduces its input exactly, a single body
+# moves in a straight line, two mirror-image bodies stay exactly symmetric, and
+# tools/energy.py --compare accepts the momentum change and energy drift of a
+# two-body orbit and of a random cluster of 100 identical bodies.
 # The program under test is taken from $BIN (default ./nbody_seq).
 
 BIN="${BIN:-./nbody_seq}"
@@ -42,12 +48,11 @@ for in in "$DIR"/inputs/*.txt; do
         report 1 "$name" "output differs"
     else
         report 0 "$name"
-        "$BIN" "$tmp" >"$tmp2" 2>/dev/null
-        rc=$?
-        if [ "$rc" -eq 0 ] && cmp -s "$tmp" "$tmp2"; then
+        sed '1s/^\([0-9]*\) [0-9]* /\1 0 /' "$tmp" >"$tmp2"
+        if "$BIN" "$tmp2" >"$tmp" 2>/dev/null && cmp -s "$tmp" "$tmp2"; then
             report 0 "$name round trip"
         else
-            report 1 "$name round trip" "exit code $rc or output differs"
+            report 1 "$name round trip" "output differs"
         fi
     fi
 done
@@ -72,6 +77,65 @@ done
 expect_error "missing_file" 1 "$BIN" "$DIR/does_not_exist.txt"
 expect_error "no_arguments" 2 "$BIN"
 expect_error "too_many_arguments" 2 "$BIN" "$DIR/inputs/single_body.txt" extra
+
+check_exact() {
+    local name="$1"
+    local in="$2"
+    local want="$3"
+    if "$BIN" "$in" >"$tmp" 2>/dev/null && cmp -s "$tmp" "$want"; then
+        report 0 "$name"
+    else
+        report 1 "$name" "output differs"
+    fi
+}
+
+zero_input="$(mktemp)"
+trap 'rm -f "$tmp" "$tmp2" "$zero_input"' EXIT
+printf '3 0 0.25\n1 0.5 -1.5 2 3\n2.5 1000 -7 0 -0.125\n4 0 0 0.001 9\n' >"$zero_input"
+if "$BIN" "$zero_input" >"$tmp" 2>/dev/null && cmp -s "$tmp" "$zero_input"; then
+    report 0 "zero_steps_output_equals_input"
+else
+    report 1 "zero_steps_output_equals_input" "output differs"
+fi
+chain_a="$(mktemp)"
+chain_b="$(mktemp)"
+trap 'rm -f "$tmp" "$tmp2" "$zero_input" "$chain_a" "$chain_b"' EXIT
+sed '1s/^\([0-9]*\) [0-9]* /\1 40 /' "$DIR/inputs/few_bodies.txt" >"$chain_a"
+"$BIN" "$chain_a" 2>/dev/null | sed '1s/^\([0-9]*\) [0-9]* /\1 60 /' >"$chain_b"
+if "$BIN" "$chain_b" 2>/dev/null | sed '1s/^\([0-9]*\) [0-9]* /\1 100 /' | cmp -s - "$DIR/expected/few_bodies.txt"; then
+    report 0 "chained_runs_equal_one_run"
+else
+    report 1 "chained_runs_equal_one_run" "40 + 60 steps differ from 100 steps"
+fi
+check_exact "straight_line_exact" "$DIR/inputs/line_motion.txt" "$DIR/expected/line_motion.txt"
+if [ "$(cat "$DIR/expected/line_motion.txt")" = "$(printf '1 4 0.5\n3 5 -10 2 -4')" ]; then
+    report 0 "straight_line_values"
+else
+    report 1 "straight_line_values" "expected x=5 y=-10 v unchanged"
+fi
+
+"$BIN" "$DIR/inputs/symmetric_pair.txt" >"$tmp" 2>/dev/null
+if awk 'NR == 2 { for (k = 1; k <= 5; k++) a[k] = $k }
+        NR == 3 { ok = ($1 == a[1]); for (k = 2; k <= 5; k++) ok = ok && ($k + 0 == -a[k]) }
+        END { exit !ok }' "$tmp"; then
+    report 0 "symmetric_pair_stays_symmetric"
+else
+    report 1 "symmetric_pair_stays_symmetric" "mirror symmetry broken"
+fi
+
+physics_check() {
+    local name="$1"
+    local energy_tol="$2"
+    "$BIN" "$DIR/inputs/$name.txt" >"$tmp" 2>/dev/null
+    local out
+    out="$(python3 "$DIR/../tools/energy.py" --compare "$DIR/inputs/$name.txt" "$tmp" \
+        --energy-tol "$energy_tol" --momentum-tol 1e-12)"
+    local rc=$?
+    echo "$out" | sed 's/^/    /'
+    report "$rc" "physics_$name" "energy or momentum out of tolerance"
+}
+physics_check orbit_two_body 1e-6
+physics_check random_100 1e-2
 
 echo "----"
 echo "Passed: $pass  Failed: $fail"
