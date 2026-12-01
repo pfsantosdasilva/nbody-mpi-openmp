@@ -28,12 +28,20 @@
 #   profile        builds nbody_seq_pg (-pg -fno-inline), runs it on a generated
 #                  input (PROFILE_N bodies, PROFILE_STEPS steps) and writes the
 #                  gprof flat profile and call graph to results/gprof_seq.txt.
+#   view           opens the viewer (viewer/nbody_view.py) on a cold collapse of
+#                  VIEW_N bodies (gen_input.py, dt VIEW_DT, seed VIEW_SEED) computed
+#                  by nbody_hybrid with VIEW_P processes x VIEW_T threads and
+#                  merging on collision (radius factor VIEW_RADIUS), VIEW_STEPS
+#                  steps per frame; the input is build/view_input.txt.
 #   report-data    runs tools/report_data.py: LaTeX macros, tables and Portuguese
 #                  charts of the environments in report/environments.txt into
 #                  report/generated/ and report/figures/.
 #   report         report-data, then pdflatex twice on report/relatorio-nbody.tex;
 #                  the PDF is Simulação-Paralela-de-N-Corpos-com-MPI-e-OpenMP.pdf
 #                  in report/.
+#   slides         report-data, then pdflatex twice on slides/apresentacao.tex (Beamer,
+#                  same macros and charts as the report); the PDF is
+#                  Apresentação-N-Corpos-MPI-OpenMP.pdf in slides/.
 #   dist           packs every file tracked by git into nbody-mpi-openmp.tar.gz
 #                  (top directory nbody-mpi-openmp/), which builds and tests
 #                  from scratch with make and make test.
@@ -117,6 +125,18 @@ profile: nbody_seq_pg
 	gprof ./nbody_seq_pg gmon.out > results/gprof_seq.txt
 	rm -f gmon.out
 
+VIEW_N      ?= 1000
+VIEW_DT     ?= 20
+VIEW_SEED   ?= 42
+VIEW_P      ?= 2
+VIEW_T      ?= 1
+VIEW_RADIUS ?= 0.05
+VIEW_STEPS  ?= 50
+
+view: nbody_seq nbody_hybrid | build
+	python3 tools/gen_input.py $(VIEW_N) $(VIEW_STEPS) $(VIEW_DT) $(VIEW_SEED) -o build/view_input.txt
+	python3 viewer/nbody_view.py --hybrid $(VIEW_P) $(VIEW_T) --merge $(VIEW_RADIUS) --steps $(VIEW_STEPS) build/view_input.txt
+
 REPORT_PDF := Simulação-Paralela-de-N-Corpos-com-MPI-e-OpenMP.pdf
 
 report-data:
@@ -126,10 +146,16 @@ report: report-data
 	cd report && for i in 1 2; do pdflatex -interaction=nonstopmode -halt-on-error relatorio-nbody.tex > /dev/null || { tail -20 relatorio-nbody.log; exit 1; }; done
 	mv report/relatorio-nbody.pdf "report/$(REPORT_PDF)"
 
+SLIDES_PDF := Apresentação-N-Corpos-MPI-OpenMP.pdf
+
+slides: report-data
+	cd slides && for i in 1 2; do pdflatex -interaction=nonstopmode -halt-on-error apresentacao.tex > /dev/null || { tail -20 apresentacao.log; exit 1; }; done
+	mv slides/apresentacao.pdf "slides/$(SLIDES_PDF)"
+
 dist:
 	git ls-files -z | tar --null -T - --transform 's,^,nbody-mpi-openmp/,' -czf nbody-mpi-openmp.tar.gz
 
 clean:
 	rm -rf build nbody_seq nbody_hybrid nbody_hybrid_asan nbody_seq_pg allgather_bench gmon.out
 
-.PHONY: all test asan allgather-bench bench bench-quick plots report-data report dist profile clean
+.PHONY: all test asan allgather-bench bench bench-quick plots view report-data report slides dist profile clean

@@ -17,3 +17,10 @@ report/*.aux
 report/*.log
 report/*.out
 report/*.toc
+slides/*.aux
+slides/*.log
+slides/*.out
+slides/*.toc
+slides/*.nav
+slides/*.snm
+slides/*.vrb

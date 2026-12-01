@@ -25,7 +25,8 @@
 # same density, so a body is drawn with a diameter proportional to m^(1/3) on
 # a fixed scale (a body of the mean initial mass is 5 pt), and a merged body is
 # always drawn bigger than each of its parts.
-# --check runs FRAMES frames without a window, prints the step count and the
+# --steps K sets the initial steps per frame (default 10) of the window and of
+# --check. --check runs FRAMES frames without a window, prints the step count and the
 # energy drift and verifies with cmp that the chained state equals one run of
 # FRAMES * K steps.
 import argparse
@@ -161,7 +162,7 @@ def check(frames, path, k):
     return 0 if same else 1
 
 
-def gui(path):
+def gui(path, steps):
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
     import matplotlib
@@ -185,7 +186,7 @@ def gui(path):
     status = tk.StringVar()
     ttk.Label(root, textvariable=status).pack(side=tk.BOTTOM, fill=tk.X)
 
-    spf = tk.IntVar(value=10)
+    spf = tk.IntVar(value=max(1, steps))
     n_var = tk.IntVar(value=100)
     seed_var = tk.IntVar(value=1)
     trails = tk.BooleanVar(value=True)
@@ -344,7 +345,7 @@ def main():
         MODE = "nbody_hybrid (MPI P=%d, OpenMP T=%d)" % (p, t)
     if args.check is not None:
         return check(args.check, args.input or DEFAULT_INPUT, args.steps)
-    return gui(args.input)
+    return gui(args.input, args.steps)
 
 
 if __name__ == "__main__":

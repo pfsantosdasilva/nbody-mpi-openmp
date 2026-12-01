@@ -143,6 +143,20 @@ communication share, cache effects with the L1d / L2 / L3 limits, perf miss rate
 `MPI_Allgatherv` latency and bandwidth fit) in English and Portuguese with `tools/plot.py`.
 `--hostfile FILE` runs across several machines; `tools/run_bench.py --help` lists all options.
 
+## Report and slides
+
+```
+make report        # report/Simulação-Paralela-de-N-Corpos-com-MPI-e-OpenMP.pdf (Portuguese)
+make slides        # slides/Apresentação-N-Corpos-MPI-OpenMP.pdf (Beamer, Portuguese)
+make view          # live demonstration: cold collapse computed by nbody_hybrid, with merging
+```
+
+Both documents take every benchmark number and chart from `results/<X>/` through
+`tools/report_data.py` (environments listed in `report/environments.txt`); an environment
+without results appears as a marked placeholder. When the results of another environment
+arrive as `results_B.tar.gz`, extract it in the project root (`tar -xzf results_B.tar.gz`
+creates `results/B/`) and run `make report slides` again. Needs pdflatex with Beamer and TikZ.
+
 ## Input format
 
 Whitespace-separated tokens (spaces, tabs and newlines are interchangeable):

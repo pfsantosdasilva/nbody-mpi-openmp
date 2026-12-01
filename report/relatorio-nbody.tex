@@ -250,9 +250,15 @@ A Tabela~\ref{tab:comparacao} reúne os principais números de cada ambiente.
 \input{generated/tab_comparacao}
 \end{table}
 
-\ifnum\envBpresente=1\else
-\pendente{A comparação entre os ambientes será completada com os resultados de B e C.}
-\fi
+\newcommand{\comparaamb}[1]{%
+\ifnum\ev{#1}{presente}=1
+No ambiente #1 (\ev{#1}{modelo}, \ev{#1}{nucleos} núcleos físicos), o speedup com todos os núcleos vai de \ev{#1}{sPeq} ($E_p=\ev{#1}{ePeq}\,\%$) com $N=\ev{#1}{nMin}$ a \ev{#1}{sGrande} ($E_p=\ev{#1}{eGrande}\,\%$) com $N=\ev{#1}{nMax}$, e a comunicação do MPI puro (\ev{#1}{commCfg}) ocupa \ev{#1}{commPeq}\,\% do laço com $N=\ev{#1}{nMin}$, contra \envAcommPeq\,\% no ambiente A com dois processos. O \code{MPI\_Allgatherv} com $P=\ev{#1}{agP}$ tem latência de \ev{#1}{agLat}\,$\mu$s e banda de \ev{#1}{agBanda}\,GB/s.
+\fi}
+\comparaamb{B}
+
+\comparaamb{C}
+
+\pendente{Texto final da comparação entre A, B e C a revisar quando os resultados de B e C chegarem (efeito de $P$ na fração de comunicação e no speedup, diferenças de cache entre as arquiteturas).}
 
 \section{Reprodução}
 \begin{lstlisting}[language=bash,caption={Compilação, testes, benchmark e relatório.}]
