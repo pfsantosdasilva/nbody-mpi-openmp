@@ -1,13 +1,27 @@
 #!/usr/bin/env python3
-"""Detecta caches e cores no Linux e gera arquivos de entrada N-body."""
+"""generate_inputs.py - Detects caches and cores on Linux and generates N-body input files.
 
+Usage: generate_inputs.py [--out DIR]
+Detects the physical cores and the L1d/L2/L3 cache sizes (sysfs, with lscpu as
+fallback) and writes four input files l1.in, l2.in, l3.in and ram.in, whose
+working sets (40 bytes per body: m, x, y, vx, vy) are sized to fit in L1d, L2,
+L3 and main memory, plus manifest.json describing the machine and the scenarios.
+The bodies are produced by gen_input.py (random masses, reproducible per seed).
+The default output directory is results/<hostname>/inputs/ relative to the
+project root; --out DIR chooses another one.
+"""
+
+import argparse
 import json
-import math
 import os
-import random
 import re
+import socket
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gen_input
 
 
 def parse_size_bytes(text: str) -> int | None:
@@ -37,7 +51,7 @@ def parse_size_bytes(text: str) -> int | None:
 
 
 def detect_sysfs_caches() -> dict[str, int]:
-    """Retorna tamanhos em bytes para L1d (por core), L2 (por core) e L3 (compartilhada)."""
+    """Returns sizes in bytes for L1d (per core), L2 (per core) and L3 (shared)."""
     caches: dict[str, int] = {}
     base = Path("/sys/devices/system/cpu/cpu0/cache")
     if not base.exists():
@@ -64,13 +78,13 @@ def detect_sysfs_caches() -> dict[str, int]:
             l3_per_index.append(sz)
 
     if l3_per_index:
-        # Soma L3 se houver multi-cache/CCX, ou pega o valor reportado
+        # Sum the L3 if there are several caches/CCXs, otherwise take the reported value
         caches["l3"] = sum(l3_per_index)
     return caches
 
 
 def detect_lscpu() -> tuple[int, int, dict[str, int]]:
-    """Retorna (physical_cores, logical_cpus, caches_fallback)."""
+    """Returns (physical_cores, logical_cpus, caches_fallback)."""
     phys = 0
     logical = os.cpu_count() or 1
     caches: dict[str, int] = {}
@@ -118,32 +132,30 @@ def detect_lscpu() -> tuple[int, int, dict[str, int]]:
     return phys, logical, caches
 
 
-def bodies_for_target_bytes(target_bytes: int, bytes_per_body: int = 64) -> int:
+BYTES_PER_BODY = 40
+
+
+def bodies_for_target_bytes(target_bytes: int, bytes_per_body: int = BYTES_PER_BODY) -> int:
     n = max(4, target_bytes // bytes_per_body)
-    # Limite seguro para geracao rapida e dentro de NBODY_MAX_BODIES (100000000)
+    # Safe limit for fast generation and within NBODY_MAX_BODIES (100000000)
     return min(n, 200_000)
 
 
 def write_input_file(path: Path, n: int, n_steps: int, dt: float, seed: int) -> None:
-    rng = random.Random(seed)
-    # Sistema em torno de ~1e8 m com softening de 1e12 m^2 (1000 km)
-    pos_scale = 5e7
-    vel_scale = 2e3
-    mass_min = 1e20
-    mass_max = 5e21
-
+    bodies = gen_input.make_bodies(n, seed)
     with path.open("w", encoding="utf-8") as f:
-        f.write(f"{n} {n_steps} {dt:.17g}\n")
-        for _ in range(n):
-            mass = rng.uniform(mass_min, mass_max)
-            x = rng.uniform(-pos_scale, pos_scale)
-            y = rng.uniform(-pos_scale, pos_scale)
-            vx = rng.uniform(-vel_scale, vel_scale)
-            vy = rng.uniform(-vel_scale, vel_scale)
-            f.write(f"{mass:.17g} {x:.17g} {y:.17g} {vx:.17g} {vy:.17g}\n")
+        gen_input.write_input(f, bodies, n_steps, dt)
+
+
+def default_out_dir() -> Path:
+    root = Path(__file__).resolve().parent.parent
+    return root / "results" / socket.gethostname() / "inputs"
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate cache-targeted N-body inputs and a manifest.")
+    parser.add_argument("--out", help="output directory (default: results/<hostname>/inputs/)")
+    args = parser.parse_args()
     phys_cores, logical_cpus, fallback_caches = detect_lscpu()
     sys_caches = detect_sysfs_caches()
     caches = {**fallback_caches, **sys_caches}
@@ -152,14 +164,14 @@ def main() -> None:
     l2 = caches.get("l2", 512 * 1024)
     l3 = caches.get("l3", 8 * 1024 * 1024)
 
-    out_dir = Path("bench/inputs")
+    out_dir = Path(args.out) if args.out else default_out_dir()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Alvos de working set:
-    # - l1: ~50% da L1d
-    # - l2: ~50% da L2 (garantindo acima da L1d)
-    # - l3: ~50% da L3 (garantindo acima da L2)
-    # - ram: ~4x da L3 (estoura caches e vai para DRAM)
+    # Working set targets:
+    # - l1: ~50% of L1d
+    # - l2: ~50% of L2 (guaranteed above L1d)
+    # - l3: ~50% of L3 (guaranteed above L2)
+    # - ram: ~4x the L3 (overflows the caches and goes to DRAM)
     specs = [
         ("l1", int(l1d * 0.5), 300, 10.0, 101),
         ("l2", max(int(l2 * 0.5), int(l1d * 2.0)), 120, 10.0, 202),
@@ -174,12 +186,12 @@ def main() -> None:
         "scenarios": {},
     }
 
-    print(f"Cores fisicos: {phys_cores} | CPUs logicas: {logical_cpus}")
-    print(f"Caches detectadas -> L1d: {l1d} B | L2: {l2} B | L3: {l3} B")
+    print(f"Physical cores: {phys_cores} | Logical CPUs: {logical_cpus}")
+    print(f"Detected caches -> L1d: {l1d} B | L2: {l2} B | L3: {l3} B")
 
     for name, target_b, steps, dt, seed in specs:
         n = bodies_for_target_bytes(target_b)
-        approx_ws_kb = (n * 64) / 1024.0
+        approx_ws_kb = (n * BYTES_PER_BODY) / 1024.0
         inp_path = out_dir / f"{name}.in"
         write_input_file(inp_path, n, steps, dt, seed)
         manifest["scenarios"][name] = {
@@ -194,7 +206,7 @@ def main() -> None:
 
     manifest_path = out_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print(f"Manifesto salvo em {manifest_path}")
+    print(f"Manifest saved to {manifest_path}")
 
 
 if __name__ == "__main__":

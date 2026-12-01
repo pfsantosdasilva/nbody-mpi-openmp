@@ -8,6 +8,9 @@
  * subnormal or zero is accepted, so every value the program prints can be read
  * back. See nbody.h for the file format.
  * It also holds the force kernel and the time integration step (see nbody.h).
+ * The force kernel runs the sum for body i as two branch-free loops, j in [0, i)
+ * and j in (i, n), which is the same order as one loop over j = 0 .. n - 1 that
+ * skips j == i, so results are bit-identical to it.
  */
 #include <ctype.h>
 #include <errno.h>
@@ -216,10 +219,16 @@ void nbody_forces(const nbody_t *b, size_t first, size_t count, double *ax, doub
         const double yi = y[i];
         double sx = 0.0;
         double sy = 0.0;
-        for (size_t j = 0; j < n; j++) {
-            if (j == i) {
-                continue;
-            }
+        for (size_t j = 0; j < i; j++) {
+            const double dx = x[j] - xi;
+            const double dy = y[j] - yi;
+            const double r2 = dx * dx + dy * dy + NBODY_EPS2;
+            const double inv = 1.0 / (r2 * sqrt(r2));
+            const double s = NBODY_G * m[j] * inv;
+            sx += s * dx;
+            sy += s * dy;
+        }
+        for (size_t j = i + 1; j < n; j++) {
             const double dx = x[j] - xi;
             const double dy = y[j] - yi;
             const double r2 = dx * dx + dy * dy + NBODY_EPS2;

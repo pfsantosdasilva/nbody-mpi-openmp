@@ -8,3 +8,4 @@ gmon.out
 *.o
 *.tar.gz
 __pycache__/
+results/*/inputs/
