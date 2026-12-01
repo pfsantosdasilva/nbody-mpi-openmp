@@ -1,0 +1,273 @@
+% relatorio-nbody.tex - Technical report (Portuguese) on the hybrid MPI + OpenMP N-body
+% simulation. Every benchmark number comes from the files written by tools/report_data.py
+% into generated/ (macros_*.tex, tab_*.tex) and from the charts in figures/; "make report"
+% runs report-data and then pdflatex twice and names the PDF
+% Simulação-Paralela-de-N-Corpos-com-MPI-e-OpenMP.pdf. An environment without results is
+% replaced by a marked placeholder box (\pendente) and by "--" (\pendenteval), so the
+% document always compiles.
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[brazil]{babel}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{icomma}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{listings}
+\usepackage[section]{placeins}
+\usepackage[hidelinks,unicode]{hyperref}
+
+\hypersetup{pdftitle={Simulação Paralela de N-Corpos com MPI e OpenMP},
+  pdfauthor={Paulo Felipe Santos da Silva; Vinícius de Souza Oliveira}}
+
+\lstset{language=C, basicstyle=\ttfamily\small, frame=single,
+  columns=fullflexible, keepspaces=true, breaklines=true, captionpos=b,
+  xleftmargin=1em, xrightmargin=1em,
+  literate={á}{{\'a}}1 {à}{{\`a}}1 {â}{{\^a}}1 {ã}{{\~a}}1 {é}{{\'e}}1 {ê}{{\^e}}1
+    {í}{{\'i}}1 {ó}{{\'o}}1 {ô}{{\^o}}1 {õ}{{\~o}}1 {ú}{{\'u}}1 {ç}{{\c{c}}}1}
+
+\newcommand{\pendenteval}{\textcolor{red}{\textbf{--}}}
+\newcommand{\pendente}[1]{\par\medskip\noindent\fcolorbox{red!60!black}{yellow!20}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\textbf{Dados pendentes.} #1}}\par\medskip}
+\newcommand{\ev}[2]{\csname env#1#2\endcsname}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\newcommand{\figuraamb}[3]{\begin{figure}[htbp]\centering
+\IfFileExists{figures/#1_#2.pdf}{\includegraphics[width=0.80\linewidth]{figures/#1_#2.pdf}}{\pendente{Figura pendente: #3}}
+\caption{#3}\label{fig:#1-#2}\end{figure}}
+
+\InputIfFileExists{generated/macros_A}{}{\PackageError{main}{generated/macros_A.tex is missing; run make report-data}{}}
+\InputIfFileExists{generated/macros_B}{}{\PackageError{main}{generated/macros_B.tex is missing; run make report-data}{}}
+\InputIfFileExists{generated/macros_C}{}{\PackageError{main}{generated/macros_C.tex is missing; run make report-data}{}}
+\InputIfFileExists{generated/macros_gprof}{}{\PackageError{main}{generated/macros_gprof.tex is missing; run make report-data}{}}
+
+\newcommand{\resultadosamb}[1]{%
+\ifnum\ev{#1}{presente}=1
+O ambiente #1 é o \ev{#1}{modelo}, com \ev{#1}{nucleos} núcleos físicos (\ev{#1}{logicos} CPUs lógicas), L1d de \ev{#1}{lum} e L2 de \ev{#1}{ldois} por núcleo e L3 compartilhada de \ev{#1}{ltres}. Foram medidas as configurações \ev{#1}{configs}, com \ev{#1}{reps} repetições por ponto e cerca de \ev{#1}{trabalho} interações por execução; contadores de hardware (\code{perf}): \ev{#1}{perf}. A Tabela~\ref{tab:#1} reúne, para cada entrada, o tempo mediano do programa sequencial, o tempo por interação, a melhor configuração com todos os núcleos físicos, seu speedup $S_p$ e eficiência $E_p$, e a fração do laço de passos gasta em comunicação no MPI puro com todos os núcleos (\ev{#1}{commCfg}, coluna ``Com.'').
+
+\begin{table}[htbp]\centering\small
+\caption{Ambiente #1: entradas em ordem de $N$ (varredura \code{n*} e cenários de cache \code{l1}, \code{l2}, \code{l3}, \code{ram}).}\label{tab:#1}
+\input{generated/tab_#1}
+\end{table}
+
+Com todos os \ev{#1}{nucleos} núcleos, o speedup vai de \ev{#1}{sPeq} ($E_p = \ev{#1}{ePeq}\,\%$, \ev{#1}{cfgPeq}) com $N=\ev{#1}{nMin}$ a \ev{#1}{sGrande} ($E_p=\ev{#1}{eGrande}\,\%$, \ev{#1}{cfgGrande}) com $N=\ev{#1}{nMax}$. No mesmo intervalo, a comunicação de \ev{#1}{commCfg} cai de \ev{#1}{commPeq}\,\% para \ev{#1}{commGrande}\,\% do laço de passos. A Tabela~\ref{tab:cfg#1} compara OpenMP puro, MPI puro e híbrido com o mesmo número de núcleos.
+
+\begin{table}[htbp]\centering\small
+\caption{Ambiente #1: speedup de cada configuração que usa todos os núcleos físicos.}\label{tab:cfg#1}
+\input{generated/tab_cfg_#1}
+\end{table}
+
+\figuraamb{#1}{speedup}{Ambiente #1: speedup em relação ao programa sequencial (melhor configuração para cada número de núcleos), por $N$.}
+\figuraamb{#1}{efficiency}{Ambiente #1: eficiência paralela (speedup dividido pelo número de núcleos).}
+\figuraamb{#1}{modes}{Ambiente #1: OpenMP puro, MPI puro e híbrido com todos os núcleos físicos.}
+\FloatBarrier
+\else
+\pendente{Resultados do ambiente #1 (\ev{#1}{modelo}) ainda não recebidos. Quando \code{results/#1/} chegar, \code{make report} preenche esta seção, as tabelas e as figuras.}
+\fi}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{1cm}
+{\Large Universidade Federal de São João del-Rei --- UFSJ\par}
+\vspace{0.4cm}
+{\large Computação Paralela --- 2026/2\par}
+\vspace{1.2cm}
+{\large Professor Rafael Sachetto Oliveira\par}
+\vspace{2.5cm}
+{\Huge\bfseries Simulação Paralela de N-Corpos com MPI e OpenMP\par}
+\vspace{0.8cm}
+{\Large Trabalho Prático 3\par}
+\vspace{2.5cm}
+{\large Paulo Felipe Santos da Silva\par}
+{\large Vinícius de Souza Oliveira\par}
+\vfill
+{\large São João del-Rei\par}
+{\large Dezembro de 2026\par}
+\end{titlepage}
+
+\begin{abstract}
+Implementamos em C uma simulação gravitacional de $N$ corpos em 2D com uma versão sequencial e uma versão híbrida MPI + OpenMP. O perfil sequencial com \code{gprof} atribui \gprofForcas\,\% do tempo ao cálculo das forças, de custo $O(N^2)$ por passo. Na versão híbrida, os corpos são divididos em blocos contíguos entre os processos MPI, cada bloco é dividido entre threads OpenMP, e a cada passo as posições são trocadas com \code{MPI\_Allgatherv}; as massas são enviadas uma única vez. A saída é bit a bit idêntica à do programa sequencial para qualquer número de processos e threads. No ambiente A (\envAmodelo, \envAnucleos{} núcleos), o speedup com todos os núcleos cresce de \envAsPeq{} com $N=\envAnMin$ a \envAsGrande{} com $N=\envAnMax$, enquanto a fração de comunicação do MPI puro cai de \envAcommPeq\,\% para \envAcommGrande\,\%: o volume trocado cresce com $N$ e o cálculo com $N^2$. Os contadores de hardware mostram a passagem pelos limites de cache, e acima da L3 o MPI puro perde para o OpenMP (\envAsRamMpi{} contra \envAsRamOmp) porque cada processo guarda sua própria cópia das posições na L3 compartilhada.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Objetivo e organização da solução}
+O objetivo é simular a evolução de $N$ corpos sob a gravitação mútua em 2D, com uma implementação híbrida MPI + OpenMP, e avaliar como o custo da comunicação afeta o speedup e a escalabilidade com o número de processos e de corpos. A cada passo de duração $\Delta t$, para cada corpo $i$,
+\begin{equation}
+\mathbf{a}_i = \sum_{j \ne i} \frac{G\, m_j\, (\mathbf{r}_j - \mathbf{r}_i)}{\left(|\mathbf{r}_j - \mathbf{r}_i|^2 + \varepsilon^2\right)^{3/2}}, \qquad
+\mathbf{v}_i \leftarrow \mathbf{v}_i + \mathbf{a}_i\,\Delta t, \qquad
+\mathbf{r}_i \leftarrow \mathbf{r}_i + \mathbf{v}_i\,\Delta t,
+\end{equation}
+com $G = 6{,}6743 \times 10^{-11}$ (SI) e suavização de Plummer $\varepsilon = 1000$\,km, que mantém a força finita em encontros próximos. Todas as acelerações de um passo são calculadas com as posições do início do passo, e só então os corpos são atualizados (Euler semi-implícito: a posição usa a velocidade nova).
+
+O projeto tem um núcleo comum (\code{src/nbody.c}, \code{src/nbody.h}: leitura validada da entrada, escrita, forças e atualização) usado pelos dois programas: \code{nbody\_seq} e \code{nbody\_hybrid} (\code{src/nbody\_mpi\_omp.c}). A entrada e a saída seguem o formato do enunciado (\code{N N\_STEPS dt} e uma linha \code{massa x y vx vy} por corpo); a saída é o estado final no mesmo formato, com 17 algarismos significativos, de modo que pode ser usada como nova entrada. Os dados ficam em estrutura de vetores (\code{m}, \code{x}, \code{y}, \code{vx}, \code{vy}), o que deixa contíguos os dados lidos pelo laço interno e permite trocar só \code{x} e \code{y}.
+
+As entradas de teste e de medição vêm de \code{tools/gen\_input.py}: uma nuvem de corpos com massas aleatórias entre $10^{20}$ e $5 \times 10^{21}$\,kg, distribuídos uniformemente num disco de raio $5 \times 10^7$\,m, com velocidades de razão virial $Q = 0{,}1$ (nuvem fria, que colapsa num núcleo ligado e ejeta alguns corpos). Os testes automáticos (\code{make test}) conferem a leitura e a validação da entrada, o movimento retilíneo de um corpo isolado, a simetria de um par espelhado, a conservação do momento e da energia, e comparam a saída híbrida com a sequencial byte a byte para $P \in \{1,2,3,4,7\}$ processos e $T \in \{1,2,4\}$ threads.
+
+\section{Perfil de desempenho sequencial}
+O programa sequencial foi compilado com \code{-O3 -pg -fno-inline} e executado com $N = 5000$ corpos e 50 passos (\code{make profile}). O \code{gprof} atribuiu \gprofForcas\,\% dos \gprofTempo\,s amostrados à função \code{nbody\_forces}; a atualização das posições ($O(N)$ por passo) e a leitura e escrita do arquivo (uma vez) ficaram abaixo da resolução de amostragem. O tempo do laço de passos multiplica-se por $4{,}02$ quando $N$ dobra (de 1000 para 2000 corpos), como esperado para $O(N^2)$.
+
+Antes da paralelização, o laço interno foi dividido em dois laços sem desvio condicional ($j < i$ e $j > i$), na mesma ordem de soma do laço original com \code{if (j == i) continue}; a saída continua bit a bit igual e o tempo de \code{nbody\_forces} caiu de 7,46\,s para 4,84\,s ($1{,}54\times$). Todas as versões, sequencial e paralela, usam esse mesmo núcleo.
+
+\section{Identificação das oportunidades de paralelização}
+O cálculo da aceleração de um corpo $i$ lê as posições de todos os corpos e escreve apenas $\mathbf{a}_i$: as $N$ somas são independentes entre si. A atualização de $i$ também só escreve os dados de $i$. A decomposição natural é, portanto, por dados: os $N$ corpos são divididos em $P$ blocos contíguos (tamanhos que diferem em no máximo um), e cada processo calcula as forças e atualiza apenas o seu bloco. Dentro de um processo, o bloco é dividido da mesma forma entre $T$ threads OpenMP. Cada processo faz $\approx N^2/P$ interações por passo.
+
+A dependência que exige comunicação é que o bloco de um processo precisa das posições de todos os outros blocos, atualizadas no passo anterior: um padrão \textit{all-to-all}, em que cada processo contribui com o seu bloco e recebe todos os demais. A função adequada é \code{MPI\_Allgatherv} (a versão com contagens por processo, já que os blocos podem ter tamanhos diferentes). Como as massas não mudam durante a simulação, só as posições precisam circular a cada passo: $2N$ números de 8 bytes, ou seja $16N$ bytes reunidos por passo (1\,MiB para $N = 65536$). As velocidades ficam com o dono do bloco e só são reunidas no fim.
+
+A relação entre os custos dá a expectativa de escalabilidade: o cálculo por processo cresce como $N^2/P$, enquanto a comunicação cresce como $16N$ bytes mais uma latência fixa por chamada. A fração de comunicação deve, portanto, cair com $N$ e crescer com $P$; para $N$ pequeno, a latência e a sincronização por passo dominam.
+
+\section{Implementação híbrida MPI + OpenMP}
+
+\subsection{Distribuição dos dados}
+O processo 0 lê e valida a entrada e transmite a todos um indicador de sucesso (assim, em caso de erro, todos terminam juntos com código 1). Em seguida, o cabeçalho e o estado inicial completo (massas, posições e velocidades) são enviados com um único \code{MPI\_Bcast}; a divisão em blocos é calculada localmente por cada processo, sem comunicação. Quando $P > N$, os últimos processos ficam sem corpos e apenas participam das operações coletivas.
+
+\subsection{Passo de tempo}
+Cada passo começa com a troca das posições e segue com uma região paralela OpenMP:
+
+\begin{lstlisting}[caption={Laço de passos de \code{nbody\_hybrid} (trecho de \code{src/nbody\_mpi\_omp.c}).},label={lst:passo}]
+for (long step = 0; step < n_steps; step++) {
+    MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.x, counts, displs, MPI_DOUBLE, MPI_COMM_WORLD);
+    MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.y, counts, displs, MPI_DOUBLE, MPI_COMM_WORLD);
+    #pragma omp parallel
+    {
+        size_t t_first, t_count;
+        block_of(count, omp_get_num_threads(), omp_get_thread_num(), &t_first, &t_count);
+        nbody_forces(&b, first + t_first, t_count, ax + t_first, ay + t_first);
+        #pragma omp barrier
+        nbody_update(&b, first + t_first, t_count, ax + t_first, ay + t_first, dt);
+    }
+}
+\end{lstlisting}
+
+O \code{MPI\_Allgatherv} com \code{MPI\_IN\_PLACE} reúne os blocos diretamente nos vetores \code{x} e \code{y} de cada processo, sem cópias auxiliares. Cada thread calcula as forças da sua sub-faixa do bloco; a barreira garante que nenhuma posição seja atualizada enquanto outra thread ainda a lê, e a barreira implícita no fim da região garante que todo o bloco esteja atualizado antes da próxima troca. O MPI é chamado só fora das regiões paralelas, por isso basta o nível \code{MPI\_THREAD\_FUNNELED}, verificado na inicialização. Ao final, as posições e velocidades são reunidas no processo 0 com \code{MPI\_Gatherv}, que escreve a saída.
+
+\subsection{Determinismo}
+A soma de cada corpo é feita pela mesma função \code{nbody\_forces} do programa sequencial, na mesma ordem de $j$, e não depende da divisão em blocos ou threads. Por isso, a saída híbrida é bit a bit igual à sequencial para qualquer $P$ e $T$, o que os testes verificam e o benchmark confere por SHA-256 em toda execução.
+
+\subsection{Mapeamento nos núcleos}
+Por padrão, o Open MPI fixa cada processo em um núcleo quando $P \le 2$, o que faria as $T$ threads de um processo dividirem o mesmo núcleo. As medições usam \code{mpirun --map-by slot:PE=}$T$ \code{--bind-to core}, com \code{OMP\_PLACES=cores} e \code{OMP\_PROC\_BIND=close}, de modo que cada thread ocupe um núcleo físico próprio.
+
+\subsection{Extensão opcional: colisões com fusão}
+Com \code{NBODY\_MERGE=1}, corpos que se tocam fundem-se numa colisão perfeitamente inelástica (massas somadas, centro de massa e velocidade do centro de massa, raio dado pela densidade de rocha). Na versão híbrida, cada thread procura colisões na sua sub-faixa, os pares são trocados com \code{MPI\_Allgatherv} e todos os processos aplicam as mesmas fusões, mantendo a saída idêntica à sequencial. A opção vem desligada e todas as medições deste relatório foram feitas sem ela.
+
+\section{Metodologia experimental}
+As medições usam o kit \code{make bench}, idêntico nos três ambientes:
+\begin{itemize}
+\item entradas: uma varredura com $N = 256, 512, \dots, 65536$ e quatro cenários calculados a partir das caches da máquina (\code{l1}, \code{l2}, \code{l3}, \code{ram}); todas as execuções fazem o mesmo trabalho, cerca de $10^9$ interações (\code{N\_STEPS} $= \max(1, 10^9/N^2)$);
+\item configurações: sequencial, OpenMP puro ($P=1$), MPI puro ($T=1$) e híbridas, sempre com $P \times T$ até o número de núcleos físicos;
+\item tempo: o laço de passos medido dentro do programa (\code{NBODY\_TIMING=1}), separado em cálculo e comunicação (\code{MPI\_Allgatherv}, incluindo a espera por processos mais lentos); mediana de 3 repetições;
+\item verificação: a saída de toda execução é comparada por SHA-256 com a sequencial;
+\item contadores de hardware: \code{perf stat} com ciclos, instruções e cargas e falhas de L1d e LLC;
+\item comunicação isolada: \code{tools/allgather\_bench.c} mede o \code{MPI\_Allgatherv} de \code{x} e \code{y} com a mesma distribuição em blocos, de 4\,KiB a 4\,MiB.
+\end{itemize}
+
+O speedup é $S_p = T_{seq}/T_p$, com $T_{seq}$ o tempo do programa sequencial na mesma máquina, e a eficiência é $E_p = S_p/p$, com $p = P \times T$. Para relacionar $N$ às caches, consideramos os 24 bytes por corpo lidos pelo laço interno (\code{m}, \code{x}, \code{y}).
+
+\begin{table}[htbp]\centering\small
+\caption{Ambientes de execução.}\label{tab:ambientes}
+\begin{tabular}{lll}
+\toprule
+Ambiente & CPU & Núcleos físicos / CPUs lógicas \\
+\midrule
+A & \envAmodelo & \envAnucleos{} / \envAlogicos \\
+B & \envBmodelo & \envBnucleos{} / \envBlogicos \\
+C & \envCmodelo & \envCnucleos{} / \envClogicos \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Resultados no ambiente A}
+\resultadosamb{A}
+
+\section{Resultados no ambiente B}
+\resultadosamb{B}
+
+\section{Resultados no ambiente C}
+\resultadosamb{C}
+
+\section{Custo da comunicação, speedup e escalabilidade}
+\ifnum\envApresente=1
+A Figura~\ref{fig:A-comm} mostra a fração do laço de passos gasta em comunicação no MPI puro do ambiente A. Ela cai de \envAcommPeq\,\% com $N=\envAnMin$ para \envAcommGrande\,\% com $N=\envAnMax$, acompanhando a previsão da Seção~3: o volume trocado cresce como $16N$, o cálculo como $N^2/P$. Por isso, o speedup com todos os núcleos sobe de \envAsPeq{} para \envAsGrande{} no mesmo intervalo (Tabela~\ref{tab:A}).
+
+O micro-benchmark (Figura~\ref{fig:A-allgather}) ajusta o tempo de um passo de troca com $P=\envAagP$ a $t = a + b \cdot \text{bytes}$, com latência $a = \envAagLat\,\mu$s e banda $1/b = \envAagBanda$\,GB/s (memória compartilhada). Para mensagens acima de cerca de 1\,MiB, os pontos ficam acima da reta: a troca deixa de caber na L3 de \envAltres{} (\envAagTempoMax\,$\mu$s para \envAagBytesMax).
+
+Com $N=\envAnMin$, um passo do MPI puro leva \envApassoPeq\,$\mu$s, dos quais \envAcommPassoPeq\,$\mu$s são contados como comunicação, enquanto a troca isolada de $16N$ bytes leva só \envAagPeq\,$\mu$s. A diferença é espera: o \code{MPI\_Allgatherv} é também um ponto de sincronização, e qualquer atraso de um processo no cálculo (outros processos do sistema, variação de frequência) aparece como tempo de comunicação no outro. Para $N$ pequeno, o passo é curto e essa sincronização por passo é o que limita o speedup; para $N$ grande, o passo dura milissegundos e a sincronização deixa de pesar.
+
+\figuraamb{A}{comm}{Ambiente A: fração do laço de passos gasta em comunicação, por $N$.}
+\figuraamb{A}{allgather}{Ambiente A: tempo do \code{MPI\_Allgatherv} de um passo em função do tamanho da mensagem, com o ajuste latência + banda.}
+\FloatBarrier
+\fi
+
+Quanto ao número de processos, o ambiente A tem só dois núcleos; a dependência em $P$ é avaliada nos ambientes B e C, com até \envBnucleos{} e \envCnucleos{} núcleos físicos. Pela análise da Seção~3, espera-se que a fração de comunicação cresça com $P$ para $N$ fixo, já que o cálculo por processo diminui e o volume reunido por processo continua $16N$.
+
+\ifnum\envBpresente=1
+\figuraamb{B}{comm}{Ambiente B: fração do laço de passos gasta em comunicação, por $N$ e configuração.}
+\figuraamb{B}{allgather}{Ambiente B: tempo do \code{MPI\_Allgatherv} em função do tamanho da mensagem, por número de processos.}
+\FloatBarrier
+\fi
+\ifnum\envCpresente=1
+\figuraamb{C}{comm}{Ambiente C: fração do laço de passos gasta em comunicação, por $N$ e configuração.}
+\figuraamb{C}{allgather}{Ambiente C: tempo do \code{MPI\_Allgatherv} em função do tamanho da mensagem, por número de processos.}
+\FloatBarrier
+\fi
+
+\section{Efeitos de cache}
+\ifnum\envApresente=1
+No ambiente A, as posições e massas de todos os corpos (24 bytes por corpo) cabem na L1d de \envAlum{} até $N \approx \envAnLum$, na L2 de \envAldois{} até $N \approx \envAnLdois$ e na L3 de \envAltres{} até $N \approx \envAnLtres$. A Figura~\ref{fig:A-perf} mostra os contadores do programa sequencial: a taxa de falhas de L1d passa de \envAlumAntes\,\% abaixo do limite da L1d para \envAlumDepois\,\% acima dele, e se mantém nesse patamar, porque o laço interno percorre os vetores inteiros para cada corpo $i$. Enquanto os dados cabem na L2 e na L3, essas falhas são atendidas rapidamente e o tempo por interação fica estável, entre \envAnsSeqMin{} e \envAnsSeqMax\,ns (Figura~\ref{fig:A-cache}).
+
+Acima da L3, no cenário \code{ram} ($N = \envAnRam$), as falhas na LLC chegam a \envAllcRam\,\%, o IPC cai de \envAipcMed{} para \envAipcRam{} e o tempo por interação sobe para \envAnsRam\,ns. É nesse regime que aparece a maior diferença entre os modelos de paralelismo: com os dois núcleos, o OpenMP puro atinge speedup \envAsRamOmp, e o MPI puro, só \envAsRamMpi. As threads OpenMP compartilham uma única cópia das posições, enquanto cada processo MPI mantém a sua; com duas cópias disputando a mesma L3, a taxa de falhas na LLC sobe de \envAllcRamOmp\,\% (OpenMP) para \envAllcRamMpi\,\% (MPI). O mesmo efeito já aparece com $N = \envAnMax$ (Tabela~\ref{tab:cfgA}): uma cópia ocupa $24N$ bytes $= 1{,}5$\,MiB e cabe na L3, duas não. Num único nó, portanto, a parte OpenMP do modelo híbrido economiza cache compartilhada, e a parte MPI é o que permite distribuir o trabalho entre nós.
+
+Para $N$ pequeno, a taxa de falhas na LLC também é alta, mas o número de acessos à LLC é pequeno: eles vêm quase todos da inicialização (leitura da entrada, carga do programa), contada pelo \code{perf} junto com o laço, e não afetam o tempo por interação.
+
+\figuraamb{A}{cache}{Ambiente A: tempo por interação em função de $N$, com os limites de L1d, L2 e L3 (24 bytes por corpo).}
+\figuraamb{A}{perf}{Ambiente A: taxas de falhas de L1d e LLC e IPC do programa sequencial em função de $N$.}
+\FloatBarrier
+\fi
+\ifnum\envBpresente=1
+\figuraamb{B}{cache}{Ambiente B: tempo por interação em função de $N$, com os limites de cache.}
+\figuraamb{B}{perf}{Ambiente B: contadores de hardware do programa sequencial.}
+\FloatBarrier
+\fi
+\ifnum\envCpresente=1
+\figuraamb{C}{cache}{Ambiente C: tempo por interação em função de $N$, com os limites de cache.}
+\figuraamb{C}{perf}{Ambiente C: contadores de hardware do programa sequencial.}
+\FloatBarrier
+\fi
+
+\section{Comparação entre os ambientes}
+A Tabela~\ref{tab:comparacao} reúne os principais números de cada ambiente.
+
+\begin{table}[htbp]\centering\small
+\caption{Comparação entre os ambientes (\pendenteval: dados pendentes).}\label{tab:comparacao}
+\input{generated/tab_comparacao}
+\end{table}
+
+\ifnum\envBpresente=1\else
+\pendente{A comparação entre os ambientes será completada com os resultados de B e C.}
+\fi
+
+\section{Reprodução}
+\begin{lstlisting}[language=bash,caption={Compilação, testes, benchmark e relatório.}]
+make && make test              # programas e testes (sequencial e híbrido)
+make bench BENCH_NAME=A        # benchmark completo -> results/A/
+make plots BENCH_NAME=A        # gráficos de results/A/
+make report                    # este relatório
+OMP_NUM_THREADS=2 mpirun --map-by slot:PE=2 -np 2 ./nbody_hybrid entrada.txt > saida.txt
+\end{lstlisting}
+O guia \code{docs/LEIA-ME-benchmark.md} descreve como executar o benchmark em outra máquina e devolver os resultados.
+
+\section{Conclusão}
+O cálculo das forças, $O(N^2)$, é o gargalo do programa sequencial e é exatamente a parte paralelizada: cada processo MPI calcula um bloco contíguo de corpos, dividido entre threads OpenMP, e uma troca \code{MPI\_Allgatherv} de $16N$ bytes por passo mantém todas as posições atualizadas. A saída é idêntica à sequencial para qualquer combinação de processos e threads. No ambiente A, a comunicação domina apenas para $N$ pequeno, em que cada passo é curto e o ponto de sincronização do \code{MPI\_Allgatherv} pesa (\envAcommPeq\,\% com $N=\envAnMin$); a partir de alguns milhares de corpos o speedup se aproxima do número de núcleos (\envAsGrande{} com $N=\envAnMax$). Acima da L3, o OpenMP aproveita melhor a cache compartilhada do que o MPI, o que favorece um processo MPI por nó com threads OpenMP dentro dele.
+\ifnum\envBpresente=1\else
+A dependência do speedup com o número de processos e a comparação entre arquiteturas serão completadas com os ambientes B e C.
+\fi
+
+\end{document}

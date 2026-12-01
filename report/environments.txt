@@ -1,0 +1,6 @@
+# environments.txt - Environments of the report: label, results directory, CPU model.
+# tools/report_data.py reads it; an environment whose directory has no results yet
+# appears in the report as a marked placeholder.
+A results/A Intel Celeron 5205U
+B results/B Intel Core i5-9300H
+C results/C Intel Core i7-8700

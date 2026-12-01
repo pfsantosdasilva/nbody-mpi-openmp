@@ -28,6 +28,12 @@
 #   profile        builds nbody_seq_pg (-pg -fno-inline), runs it on a generated
 #                  input (PROFILE_N bodies, PROFILE_STEPS steps) and writes the
 #                  gprof flat profile and call graph to results/gprof_seq.txt.
+#   report-data    runs tools/report_data.py: LaTeX macros, tables and Portuguese
+#                  charts of the environments in report/environments.txt into
+#                  report/generated/ and report/figures/.
+#   report         report-data, then pdflatex twice on report/relatorio-nbody.tex;
+#                  the PDF is Simulação-Paralela-de-N-Corpos-com-MPI-e-OpenMP.pdf
+#                  in report/.
 #   dist           packs every file tracked by git into nbody-mpi-openmp.tar.gz
 #                  (top directory nbody-mpi-openmp/), which builds and tests
 #                  from scratch with make and make test.
@@ -111,10 +117,19 @@ profile: nbody_seq_pg
 	gprof ./nbody_seq_pg gmon.out > results/gprof_seq.txt
 	rm -f gmon.out
 
+REPORT_PDF := Simulação-Paralela-de-N-Corpos-com-MPI-e-OpenMP.pdf
+
+report-data:
+	python3 tools/report_data.py
+
+report: report-data
+	cd report && for i in 1 2; do pdflatex -interaction=nonstopmode -halt-on-error relatorio-nbody.tex > /dev/null || { tail -20 relatorio-nbody.log; exit 1; }; done
+	mv report/relatorio-nbody.pdf "report/$(REPORT_PDF)"
+
 dist:
 	git ls-files -z | tar --null -T - --transform 's,^,nbody-mpi-openmp/,' -czf nbody-mpi-openmp.tar.gz
 
 clean:
 	rm -rf build nbody_seq nbody_hybrid nbody_hybrid_asan nbody_seq_pg allgather_bench gmon.out
 
-.PHONY: all test asan allgather-bench bench bench-quick plots dist profile clean
+.PHONY: all test asan allgather-bench bench bench-quick plots report-data report dist profile clean

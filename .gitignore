@@ -11,3 +11,9 @@ gmon.out
 __pycache__/
 results/*/inputs/
 results/*/plots/
+report/generated/
+report/figures/
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
