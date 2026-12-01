@@ -67,6 +67,34 @@ a latency + bandwidth model `t = a + b * bytes` can be fitted.
   and runs the same tests on it; leak detection is off because Open MPI reports leaks of its
   own at exit.
 
+## Benchmark kit
+
+```
+sudo sysctl kernel.perf_event_paranoid=1   # once per boot, lets perf read the cache counters
+make bench BENCH_NAME=B                    # full run (tens of minutes)
+make bench-quick BENCH_NAME=B              # a few minutes, checks the kit
+```
+
+`tools/run_bench.sh` builds and tests the programs, runs the `MPI_Allgatherv` micro-benchmark for
+P = 1 .. physical cores and then `tools/run_bench.py`, which:
+
+- generates the inputs with `tools/generate_inputs.py` (scenarios l1, l2, l3, ram sized to the
+  detected caches) plus a size sweep N = 256 .. 65536, all with the same work
+  (N_STEPS = max(1, round(W / N^2)), `--work W`, default 1e9 interactions);
+- runs `nbody_seq` and every pure OpenMP, pure MPI and hybrid configuration with
+  P x T <= physical cores (`--smt` adds logical-CPU configurations, flagged in the CSV), with
+  `mpirun --map-by slot:PE=T --bind-to core`, `OMP_PLACES=cores`, `OMP_PROC_BIND=close`;
+- checks every output by SHA-256 against `nbody_seq`;
+- wraps every run in `perf stat` (cycles, instructions, cache, L1d and LLC loads and misses)
+  when perf can count, and otherwise prints the `sysctl` command above and leaves those columns
+  empty;
+- writes `results/<name>/bench_raw.csv`, `bench_summary.csv` (median / min / max over `--reps`,
+  compute and communication time, speedup, efficiency, ns per interaction, IPC, miss rates) and
+  `machine.txt` (CPU, caches, compiler, MPI, kernel, perf status).
+
+The results without the inputs are packed into `results_<name>.tar.gz`. `--hostfile FILE`
+runs across several machines; `tools/run_bench.py --help` lists all options.
+
 ## Input format
 
 Whitespace-separated tokens (spaces, tabs and newlines are interchangeable):

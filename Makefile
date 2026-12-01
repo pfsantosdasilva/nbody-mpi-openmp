@@ -15,7 +15,12 @@
 #   allgather-bench  builds allgather_bench (tools/allgather_bench.c) and runs
 #                  it for every P in ALLGATHER_PROCS, writing one CSV with the
 #                  MPI_Allgatherv time per step versus message size to
-#                  results/allgather.csv.
+#                  ALLGATHER_OUT (default results/allgather.csv).
+#   bench          runs the benchmark kit tools/run_bench.sh (build, tests,
+#                  Allgatherv benchmark, tools/run_bench.py); results go to
+#                  results/<name>/ and results_<name>.tar.gz, where the name
+#                  is BENCH_NAME (environment label) or the host name.
+#   bench-quick    the same with --quick (a few minutes, to check the kit).
 #   profile        builds nbody_seq_pg (-pg -fno-inline), runs it on a generated
 #                  input (PROFILE_N bodies, PROFILE_STEPS steps) and writes the
 #                  gprof flat profile and call graph to results/gprof_seq.txt.
@@ -66,13 +71,18 @@ allgather_bench: tools/allgather_bench.c
 	$(MPICC) $(CFLAGS) -o $@ $< $(LDLIBS)
 
 ALLGATHER_PROCS ?= 1 2
+ALLGATHER_OUT   ?= results/allgather.csv
 
-allgather-bench: allgather_bench | results
-	OMPI_MCA_rmaps_base_oversubscribe=1 sh -c 'h=1; for p in $(ALLGATHER_PROCS); do mpirun -np $$p ./allgather_bench | if [ $$h = 1 ]; then cat; else tail -n +2; fi || exit 1; h=0; done' >results/allgather.csv.tmp
-	mv results/allgather.csv.tmp results/allgather.csv
+allgather-bench: allgather_bench
+	mkdir -p $(dir $(ALLGATHER_OUT))
+	OMPI_MCA_rmaps_base_oversubscribe=1 sh -c 'h=1; for p in $(ALLGATHER_PROCS); do mpirun -np $$p ./allgather_bench | if [ $$h = 1 ]; then cat; else tail -n +2; fi || exit 1; h=0; done' >$(ALLGATHER_OUT).tmp
+	mv $(ALLGATHER_OUT).tmp $(ALLGATHER_OUT)
 
-results:
-	mkdir -p results
+bench:
+	./tools/run_bench.sh
+
+bench-quick:
+	./tools/run_bench.sh --quick
 
 PROFILE_N     ?= 5000
 PROFILE_STEPS ?= 50
@@ -91,4 +101,4 @@ profile: nbody_seq_pg
 clean:
 	rm -rf build nbody_seq nbody_hybrid nbody_hybrid_asan nbody_seq_pg allgather_bench gmon.out
 
-.PHONY: all test asan allgather-bench profile clean
+.PHONY: all test asan allgather-bench bench bench-quick profile clean
