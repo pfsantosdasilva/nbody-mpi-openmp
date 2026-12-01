@@ -5,7 +5,9 @@
  * The number of OpenMP threads per process is taken from OMP_NUM_THREADS. When
  * more processes x threads than cores are started (for example mpirun
  * --oversubscribe on a small machine) set OMP_WAIT_POLICY=passive, otherwise
- * idle threads busy-wait and the run becomes orders of magnitude slower.
+ * idle threads busy-wait and the run becomes orders of magnitude slower. Open
+ * MPI binds each process to one core by default for P <= 2, so with more than
+ * one thread use mpirun --map-by slot:PE=T or --bind-to none.
  * The input and output formats are those of nbody_seq (see nbody.h); the output
  * is written to stdout by rank 0 and is bit-identical to the sequential one for
  * any P and any number of threads.
@@ -28,6 +30,15 @@
  * only called outside parallel regions (MPI_THREAD_FUNNELED). Since all the
  * arithmetic is done by the shared kernel, the results do not depend on P or
  * on the thread count.
+ *
+ * Timing: if the environment variable NBODY_TIMING is set to 1, rank 0 writes
+ * one line to stderr (stdout is unchanged):
+ *   nbody_hybrid timing: p=P t=T n=N steps=S loop_s=L comp_s=C comm_s=M
+ * T is omp_get_max_threads(). Each rank measures with MPI_Wtime the whole step
+ * loop (L), the time inside the OpenMP force/update regions (C) and the time in
+ * MPI_Allgatherv (M, which also absorbs waiting for slower ranks). L is the
+ * maximum over the ranks, C and M are the means over the ranks (no extra
+ * barriers), so C + M is close to L and load imbalance shows up in M.
  *
  * Exit status: 0 success; 1 input or output error (message on stderr from
  * rank 0); 2 wrong number of arguments (usage on stderr from rank 0). Fatal
@@ -128,11 +139,19 @@ int main(int argc, char **argv)
         displs[r] = (int)f;
     }
 
+    const char *timing_env = getenv("NBODY_TIMING");
+    const int timing = timing_env != NULL && strcmp(timing_env, "1") == 0;
+    double comp_s = 0.0;
+    double comm_s = 0.0;
+    const double loop_t0 = MPI_Wtime();
     for (long step = 0; step < n_steps; step++) {
+        const double t0 = MPI_Wtime();
         MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.x, counts, displs, MPI_DOUBLE,
                        MPI_COMM_WORLD);
         MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.y, counts, displs, MPI_DOUBLE,
                        MPI_COMM_WORLD);
+        const double t1 = MPI_Wtime();
+        comm_s += t1 - t0;
 
         #pragma omp parallel
         {
@@ -143,6 +162,23 @@ int main(int argc, char **argv)
             nbody_forces(&b, first + t_first, t_count, ax + t_first, ay + t_first);
             #pragma omp barrier
             nbody_update(&b, first + t_first, t_count, ax + t_first, ay + t_first, dt);
+        }
+        comp_s += MPI_Wtime() - t1;
+    }
+    const double loop_s = MPI_Wtime() - loop_t0;
+
+    if (timing) {
+        double local[3] = {loop_s, comp_s, comm_s};
+        double max[3];
+        double sum[3];
+        MPI_Reduce(local, max, 3, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
+        MPI_Reduce(local, sum, 3, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+        if (rank == 0) {
+            fprintf(stderr,
+                    "nbody_hybrid timing: p=%d t=%d n=%zu steps=%ld loop_s=%.6f comp_s=%.6f "
+                    "comm_s=%.6f\n",
+                    nprocs, omp_get_max_threads(), n, n_steps, max[0], sum[1] / nprocs,
+                    sum[2] / nprocs);
         }
     }
 

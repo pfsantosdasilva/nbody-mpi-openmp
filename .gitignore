@@ -2,6 +2,7 @@
 build/
 nbody_seq
 nbody_hybrid
+allgather_bench
 *_pg
 *_asan
 gmon.out

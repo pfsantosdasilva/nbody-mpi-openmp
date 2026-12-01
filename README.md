@@ -39,8 +39,27 @@ bit-identical to `nbody_seq` for any number of processes and threads.
   `OMP_WAIT_POLICY=passive`: otherwise idle OpenMP threads busy-wait and the run is about
   100 times slower. For measurements keep P x OMP_NUM_THREADS at or below the number of
   physical cores.
+- Open MPI binds each process to one core by default when P <= 2, which puts all OpenMP threads
+  of a process on that core. When OMP_NUM_THREADS > 1 start the job with
+  `mpirun --map-by slot:PE=T` (T cores per process) or `--bind-to none`.
 - Exit status: 0 success, 1 input error (the message is printed once, by rank 0, and every
   rank exits), 2 wrong number of arguments.
+- With `NBODY_TIMING=1`, rank 0 writes one line to stderr (stdout is unchanged):
+  `nbody_hybrid timing: p=P t=T n=N steps=S loop_s=L comp_s=C comm_s=M`. L is the step-loop
+  time (maximum over the processes), C the time in the force and update phase and M the time in
+  `MPI_Allgatherv`, including waiting for slower processes (both means over the processes).
+
+## Communication micro-benchmark
+
+```
+make allgather-bench                        # P in 1 2 -> results/allgather.csv
+make allgather-bench ALLGATHER_PROCS="1 2 4 6"   # only up to the physical cores
+```
+
+`tools/allgather_bench.c` times one step's exchange (two in-place `MPI_Allgatherv` of N doubles,
+16 N bytes, with the same block distribution as `nbody_hybrid`) for N = 256 to 262144 and writes
+the CSV columns `p,n,bytes,reps,step_s` (time per step, maximum over the processes), from which
+a latency + bandwidth model `t = a + b * bytes` can be fitted.
 - `make test` also runs `tests/run_hybrid_tests.sh`: every valid test input for P in
   {1,2,3,4,7} and OMP_NUM_THREADS in {1,2,4}, compared byte for byte with `nbody_seq`, plus
   N = 3 on 5 processes and the invalid-input cases (takes about a minute and a half).

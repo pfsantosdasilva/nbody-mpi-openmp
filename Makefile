@@ -12,6 +12,10 @@
 #                  it. Leak detection is off because Open MPI itself reports
 #                  leaks at exit; a small quarantine keeps each process near
 #                  75 MB instead of 550 MB.
+#   allgather-bench  builds allgather_bench (tools/allgather_bench.c) and runs
+#                  it for every P in ALLGATHER_PROCS, writing one CSV with the
+#                  MPI_Allgatherv time per step versus message size to
+#                  results/allgather.csv.
 #   profile        builds nbody_seq_pg (-pg -fno-inline), runs it on a generated
 #                  input (PROFILE_N bodies, PROFILE_STEPS steps) and writes the
 #                  gprof flat profile and call graph to results/gprof_seq.txt.
@@ -58,6 +62,18 @@ ASAN_OPTS := detect_leaks=0:quarantine_size_mb=4:thread_local_quarantine_size_kb
 asan: nbody_seq nbody_hybrid_asan
 	ASAN_OPTIONS=$(ASAN_OPTS) BIN=./nbody_hybrid_asan SEQ=./nbody_seq ./tests/run_hybrid_tests.sh
 
+allgather_bench: tools/allgather_bench.c
+	$(MPICC) $(CFLAGS) -o $@ $< $(LDLIBS)
+
+ALLGATHER_PROCS ?= 1 2
+
+allgather-bench: allgather_bench | results
+	OMPI_MCA_rmaps_base_oversubscribe=1 sh -c 'h=1; for p in $(ALLGATHER_PROCS); do mpirun -np $$p ./allgather_bench | if [ $$h = 1 ]; then cat; else tail -n +2; fi || exit 1; h=0; done' >results/allgather.csv.tmp
+	mv results/allgather.csv.tmp results/allgather.csv
+
+results:
+	mkdir -p results
+
 PROFILE_N     ?= 5000
 PROFILE_STEPS ?= 50
 
@@ -73,6 +89,6 @@ profile: nbody_seq_pg
 	rm -f gmon.out
 
 clean:
-	rm -rf build nbody_seq nbody_hybrid nbody_hybrid_asan nbody_seq_pg gmon.out
+	rm -rf build nbody_seq nbody_hybrid nbody_hybrid_asan nbody_seq_pg allgather_bench gmon.out
 
-.PHONY: all test asan profile clean
+.PHONY: all test asan allgather-bench profile clean
