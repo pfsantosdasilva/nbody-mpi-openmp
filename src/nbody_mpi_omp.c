@@ -1,155 +1,184 @@
+/*
+ * nbody_mpi_omp.c - Hybrid MPI + OpenMP N-body simulation (binary nbody_hybrid).
+ *
+ * Usage: mpirun -np P ./nbody_hybrid input.txt
+ * The number of OpenMP threads per process is taken from OMP_NUM_THREADS. When
+ * more processes x threads than cores are started (for example mpirun
+ * --oversubscribe on a small machine) set OMP_WAIT_POLICY=passive, otherwise
+ * idle threads busy-wait and the run becomes orders of magnitude slower.
+ * The input and output formats are those of nbody_seq (see nbody.h); the output
+ * is written to stdout by rank 0 and is bit-identical to the sequential one for
+ * any P and any number of threads.
+ *
+ * Initial state: rank 0 reads and validates the file, broadcasts a status flag
+ * (so that every rank learns about an input error and exits), then broadcasts
+ * the header and the whole state (masses, positions, velocities) once with a
+ * single MPI_Bcast, which is simpler than scattering the blocks. The masses
+ * never change, so they are not communicated again.
+ *
+ * Distribution: the bodies are split into P contiguous blocks whose sizes
+ * differ by at most one (the first N mod P ranks get one extra body); when
+ * P > N the last ranks own no bodies and only take part in the collectives.
+ * Every step does an in-place MPI_Allgatherv of the positions x and y, so each
+ * rank holds all positions, then a parallel region in which each thread takes a
+ * contiguous sub-block of the local block (sizes differ by at most one), calls
+ * nbody_forces on it, waits at a barrier until every thread has finished
+ * reading the positions, and calls nbody_update on it. Velocities stay with the
+ * owner and are gathered on rank 0 together with the final positions. MPI is
+ * only called outside parallel regions (MPI_THREAD_FUNNELED). Since all the
+ * arithmetic is done by the shared kernel, the results do not depend on P or
+ * on the thread count.
+ *
+ * Exit status: 0 success; 1 input or output error (message on stderr from
+ * rank 0); 2 wrong number of arguments (usage on stderr from rank 0). Fatal
+ * MPI or memory errors abort the whole job with status 1.
+ */
 #include <mpi.h>
 #include <omp.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "nbody.h"
 
-static void forces_omp_global(const nbody_t *b, const double *restrict x_all,
-                              const double *restrict y_all, size_t first, size_t count,
-                              double *restrict ax, double *restrict ay)
+static void die(int rank, const char *msg)
 {
-    const size_t n = b->n;
-    const double *restrict m = b->m;
-
-    #pragma omp parallel for schedule(static)
-    for (size_t k = 0; k < count; k++) {
-        const size_t i = first + k;
-        const double xi = x_all[i];
-        const double yi = y_all[i];
-        double sx = 0.0;
-        double sy = 0.0;
-
-        for (size_t j = 0; j < n; j++) {
-            if (j == i) {
-                continue;
-            }
-            const double dx = x_all[j] - xi;
-            const double dy = y_all[j] - yi;
-            const double r2 = dx * dx + dy * dy + NBODY_EPS2;
-            const double inv = 1.0 / (r2 * sqrt(r2));
-            const double s = NBODY_G * m[j] * inv;
-            sx += s * dx;
-            sy += s * dy;
-        }
-        ax[k] = sx;
-        ay[k] = sy;
-    }
+    fprintf(stderr, "rank %d: %s\n", rank, msg);
+    MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
 }
 
-static void update_omp(nbody_t *b, size_t first, size_t count,
-                       const double *restrict ax, const double *restrict ay, double dt)
+static void block_of(size_t n, size_t parts, size_t idx, size_t *first, size_t *count)
 {
-    #pragma omp parallel for schedule(static)
-    for (size_t k = 0; k < count; k++) {
-        const size_t i = first + k;
-        b->vx[i] += ax[k] * dt;
-        b->vy[i] += ay[k] * dt;
-        b->x[i] += b->vx[i] * dt;
-        b->y[i] += b->vy[i] * dt;
-    }
+    size_t base = n / parts;
+    size_t rem = n % parts;
+    *count = base + (idx < rem ? 1u : 0u);
+    *first = idx * base + (idx < rem ? idx : rem);
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "Uso: %s <arquivo_entrada>\n", argv[0]);
+    int provided = 0;
+    if (MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided) != MPI_SUCCESS) {
+        fprintf(stderr, "MPI initialisation failed\n");
         return EXIT_FAILURE;
     }
 
-    int provided = 0;
-    MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
-
-    int rank = 0, nprocs = 1;
+    int rank = 0;
+    int nprocs = 1;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
+
+    if (provided < MPI_THREAD_FUNNELED) {
+        die(rank, "the MPI library does not provide MPI_THREAD_FUNNELED");
+    }
+
+    if (argc != 2) {
+        if (rank == 0) {
+            fprintf(stderr, "usage: mpirun -np P %s input.txt\n", argv[0]);
+        }
+        MPI_Finalize();
+        return 2;
+    }
 
     nbody_t b;
     memset(&b, 0, sizeof b);
     int ok = 0;
-
-    if (rank == 0) {
-        if (nbody_read(argv[1], &b) == 0) {
-            ok = 1;
-        }
+    if (rank == 0 && nbody_read(argv[1], &b) == 0) {
+        ok = 1;
     }
-
     MPI_Bcast(&ok, 1, MPI_INT, 0, MPI_COMM_WORLD);
     if (!ok) {
         MPI_Finalize();
         return EXIT_FAILURE;
     }
 
-    size_t n = b.n;
+    unsigned long n_ul = (unsigned long)b.n;
     long n_steps = b.n_steps;
     double dt = b.dt;
-
-    MPI_Bcast(&n, 1, MPI_UNSIGNED_LONG, 0, MPI_COMM_WORLD);
+    MPI_Bcast(&n_ul, 1, MPI_UNSIGNED_LONG, 0, MPI_COMM_WORLD);
     MPI_Bcast(&n_steps, 1, MPI_LONG, 0, MPI_COMM_WORLD);
     MPI_Bcast(&dt, 1, MPI_DOUBLE, 0, MPI_COMM_WORLD);
+    const size_t n = (size_t)n_ul;
 
     if (rank != 0) {
         if (nbody_alloc(&b, n) != 0) {
-            fprintf(stderr, "Rank %d: falha ao alocar memoria\n", rank);
-            MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
+            die(rank, "cannot allocate memory for the bodies");
         }
         b.n_steps = n_steps;
         b.dt = dt;
     }
-
     MPI_Bcast(b.m, (int)(5 * n), MPI_DOUBLE, 0, MPI_COMM_WORLD);
 
-    size_t base = n / (size_t)nprocs;
-    size_t rem  = n % (size_t)nprocs;
-    size_t count = base + ((size_t)rank < rem ? 1u : 0u);
-    size_t first = (size_t)rank * base + ((size_t)rank < rem ? (size_t)rank : rem);
+    size_t first;
+    size_t count;
+    block_of(n, (size_t)nprocs, (size_t)rank, &first, &count);
 
     int *counts = malloc((size_t)nprocs * sizeof *counts);
     int *displs = malloc((size_t)nprocs * sizeof *displs);
+    double *ax = malloc((count > 0 ? count : 1u) * sizeof *ax);
+    double *ay = malloc((count > 0 ? count : 1u) * sizeof *ay);
+    if (counts == NULL || displs == NULL || ax == NULL || ay == NULL) {
+        die(rank, "cannot allocate memory for the work buffers");
+    }
     for (int r = 0; r < nprocs; r++) {
-        size_t c = base + ((size_t)r < rem ? 1u : 0u);
-        size_t f = (size_t)r * base + ((size_t)r < rem ? (size_t)r : rem);
+        size_t f;
+        size_t c;
+        block_of(n, (size_t)nprocs, (size_t)r, &f, &c);
         counts[r] = (int)c;
         displs[r] = (int)f;
     }
 
-    double *x_all = malloc(n * sizeof *x_all);
-    double *y_all = malloc(n * sizeof *y_all);
-    double *ax = malloc((count > 0 ? count : 1u) * sizeof *ax);
-    double *ay = malloc((count > 0 ? count : 1u) * sizeof *ay);
-
     for (long step = 0; step < n_steps; step++) {
-        MPI_Allgatherv(&b.x[first], counts[rank], MPI_DOUBLE,
-                       x_all, counts, displs, MPI_DOUBLE, MPI_COMM_WORLD);
-        MPI_Allgatherv(&b.y[first], counts[rank], MPI_DOUBLE,
-                       y_all, counts, displs, MPI_DOUBLE, MPI_COMM_WORLD);
+        MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.x, counts, displs, MPI_DOUBLE,
+                       MPI_COMM_WORLD);
+        MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.y, counts, displs, MPI_DOUBLE,
+                       MPI_COMM_WORLD);
 
-        forces_omp_global(&b, x_all, y_all, first, count, ax, ay);
-        update_omp(&b, first, count, ax, ay, dt);
+        #pragma omp parallel
+        {
+            size_t t_first;
+            size_t t_count;
+            block_of(count, (size_t)omp_get_num_threads(), (size_t)omp_get_thread_num(),
+                     &t_first, &t_count);
+            nbody_forces(&b, first + t_first, t_count, ax + t_first, ay + t_first);
+            #pragma omp barrier
+            nbody_update(&b, first + t_first, t_count, ax + t_first, ay + t_first, dt);
+        }
     }
 
-    MPI_Gatherv(&b.x[first], counts[rank], MPI_DOUBLE,
-                b.x, counts, displs, MPI_DOUBLE, 0, MPI_COMM_WORLD);
-    MPI_Gatherv(&b.y[first], counts[rank], MPI_DOUBLE,
-                b.y, counts, displs, MPI_DOUBLE, 0, MPI_COMM_WORLD);
-    MPI_Gatherv(&b.vx[first], counts[rank], MPI_DOUBLE,
-                b.vx, counts, displs, MPI_DOUBLE, 0, MPI_COMM_WORLD);
-    MPI_Gatherv(&b.vy[first], counts[rank], MPI_DOUBLE,
-                b.vy, counts, displs, MPI_DOUBLE, 0, MPI_COMM_WORLD);
-
     if (rank == 0) {
-        nbody_write(&b, stdout);
+        MPI_Gatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.x, counts, displs, MPI_DOUBLE, 0,
+                    MPI_COMM_WORLD);
+        MPI_Gatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.y, counts, displs, MPI_DOUBLE, 0,
+                    MPI_COMM_WORLD);
+        MPI_Gatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.vx, counts, displs, MPI_DOUBLE, 0,
+                    MPI_COMM_WORLD);
+        MPI_Gatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.vy, counts, displs, MPI_DOUBLE, 0,
+                    MPI_COMM_WORLD);
+    } else {
+        MPI_Gatherv(&b.x[first], (int)count, MPI_DOUBLE, NULL, NULL, NULL, MPI_DOUBLE, 0,
+                    MPI_COMM_WORLD);
+        MPI_Gatherv(&b.y[first], (int)count, MPI_DOUBLE, NULL, NULL, NULL, MPI_DOUBLE, 0,
+                    MPI_COMM_WORLD);
+        MPI_Gatherv(&b.vx[first], (int)count, MPI_DOUBLE, NULL, NULL, NULL, MPI_DOUBLE, 0,
+                    MPI_COMM_WORLD);
+        MPI_Gatherv(&b.vy[first], (int)count, MPI_DOUBLE, NULL, NULL, NULL, MPI_DOUBLE, 0,
+                    MPI_COMM_WORLD);
+    }
+
+    int status = EXIT_SUCCESS;
+    if (rank == 0) {
+        if (nbody_write(&b, stdout) != 0 || fflush(stdout) != 0) {
+            fprintf(stderr, "error writing the output\n");
+            status = EXIT_FAILURE;
+        }
     }
 
     free(ax);
     free(ay);
-    free(x_all);
-    free(y_all);
     free(counts);
     free(displs);
     nbody_free(&b);
     MPI_Finalize();
-    return EXIT_SUCCESS;
+    return status;
 }

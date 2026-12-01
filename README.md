@@ -11,14 +11,42 @@ Authors: Paulo Felipe Santos da Silva and Vinícius de Souza Oliveira. Licensed 
 ## Build, run, test
 
 ```
-make            # builds ./nbody_seq (objects in build/)
-make test       # runs tests/run_tests.sh against ./nbody_seq
+make            # builds ./nbody_seq and ./nbody_hybrid (objects in build/)
+make test       # runs tests/run_tests.sh and tests/run_hybrid_tests.sh
+make asan       # runs the hybrid tests on a sanitizer build (nbody_hybrid_asan)
 make clean      # removes build outputs
 ./nbody_seq tests/inputs/few_bodies.txt
 BIN=./nbody_seq tests/run_tests.sh
 ```
 
-Requires gcc and make. The code is compiled with `-std=c17 -O3 -Wall -Wextra -Wpedantic -Werror`.
+Requires gcc, make and, for the hybrid program, Open MPI (`mpicc`, `mpirun`) with OpenMP support. The code is compiled with `-std=c17 -O3 -Wall -Wextra -Wpedantic -Werror`.
+
+## Hybrid program (MPI + OpenMP)
+
+```
+make
+OMP_NUM_THREADS=2 mpirun -np 4 ./nbody_hybrid tests/inputs/random_100.txt
+```
+
+`nbody_hybrid` takes the same input and writes the same output as `nbody_seq`. The bodies are
+split into P contiguous blocks (one per MPI process, sizes differing by at most one; P larger
+than N is allowed), each process shares its block among `OMP_NUM_THREADS` OpenMP threads, and
+every step the positions are exchanged with an in-place `MPI_Allgatherv`. The force sum for
+a body is computed by the same function as in the sequential program, so the output is
+bit-identical to `nbody_seq` for any number of processes and threads.
+
+- Start more processes than cores with `mpirun --oversubscribe`, and then set
+  `OMP_WAIT_POLICY=passive`: otherwise idle OpenMP threads busy-wait and the run is about
+  100 times slower. For measurements keep P x OMP_NUM_THREADS at or below the number of
+  physical cores.
+- Exit status: 0 success, 1 input error (the message is printed once, by rank 0, and every
+  rank exits), 2 wrong number of arguments.
+- `make test` also runs `tests/run_hybrid_tests.sh`: every valid test input for P in
+  {1,2,3,4,7} and OMP_NUM_THREADS in {1,2,4}, compared byte for byte with `nbody_seq`, plus
+  N = 3 on 5 processes and the invalid-input cases (takes about a minute and a half).
+- `make asan` builds `nbody_hybrid_asan` with AddressSanitizer and UndefinedBehaviorSanitizer
+  and runs the same tests on it; leak detection is off because Open MPI reports leaks of its
+  own at exit.
 
 ## Input format
 

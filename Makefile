@@ -1,12 +1,21 @@
-# Makefile - Builds the N-body programs and runs the test suite.
+# Makefile - Builds the N-body programs and runs the test suites.
 #
-# Targets: all (default, builds nbody_seq and nbody_hybrid in the project root),
-#          test, profile, clean.
-# profile builds nbody_seq_pg (-pg -fno-inline), runs it on a generated input
-# (PROFILE_N bodies, PROFILE_STEPS steps) and writes the gprof flat profile and
-# call graph to results/gprof_seq.txt.
-# Object files are placed in build/. Warnings are treated as errors.
-# test runs tests/run_tests.sh against ./nbody_seq.
+# Targets:
+#   all (default)  builds nbody_seq and nbody_hybrid in the project root; object
+#                  files are placed in build/. Warnings are treated as errors.
+#   test           runs tests/run_tests.sh against ./nbody_seq, then
+#                  tests/run_hybrid_tests.sh against ./nbody_hybrid (mpirun
+#                  --oversubscribe, P x OMP_NUM_THREADS matrix compared with
+#                  the sequential output).
+#   asan           builds nbody_hybrid_asan with AddressSanitizer and
+#                  UndefinedBehaviorSanitizer and runs the hybrid tests against
+#                  it. Leak detection is off because Open MPI itself reports
+#                  leaks at exit; a small quarantine keeps each process near
+#                  75 MB instead of 550 MB.
+#   profile        builds nbody_seq_pg (-pg -fno-inline), runs it on a generated
+#                  input (PROFILE_N bodies, PROFILE_STEPS steps) and writes the
+#                  gprof flat profile and call graph to results/gprof_seq.txt.
+#   clean          removes build outputs and binaries.
 
 CC      := gcc
 MPICC   := mpicc
@@ -16,7 +25,6 @@ LDLIBS  := -lm
 
 all: nbody_seq nbody_hybrid
 
-# --- Sequencial Version ---
 nbody_seq: build/nbody_seq.o build/nbody.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
@@ -26,7 +34,6 @@ build/nbody_seq.o: src/nbody_seq.c src/nbody.h | build
 build/nbody.o: src/nbody.c src/nbody.h | build
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-# --- Hybrid Version (MPI + OpenMP) ---
 nbody_hybrid: build/nbody_mpi_omp.o build/nbody_hybrid_core.o
 	$(MPICC) $(CFLAGS) $(OMPFLAG) -o $@ $^ $(LDLIBS)
 
@@ -39,8 +46,17 @@ build/nbody_hybrid_core.o: src/nbody.c src/nbody.h | build
 build:
 	mkdir -p build
 
-test: nbody_seq
+test: nbody_seq nbody_hybrid
 	BIN=./nbody_seq ./tests/run_tests.sh
+	BIN=./nbody_hybrid SEQ=./nbody_seq ./tests/run_hybrid_tests.sh
+
+nbody_hybrid_asan: src/nbody_mpi_omp.c src/nbody.c src/nbody.h
+	$(MPICC) $(CFLAGS) $(OMPFLAG) -g -fsanitize=address,undefined -fno-omit-frame-pointer -o $@ src/nbody_mpi_omp.c src/nbody.c $(LDLIBS)
+
+ASAN_OPTS := detect_leaks=0:quarantine_size_mb=4:thread_local_quarantine_size_kb=64:malloc_context_size=4
+
+asan: nbody_seq nbody_hybrid_asan
+	ASAN_OPTIONS=$(ASAN_OPTS) BIN=./nbody_hybrid_asan SEQ=./nbody_seq ./tests/run_hybrid_tests.sh
 
 PROFILE_N     ?= 5000
 PROFILE_STEPS ?= 50
@@ -57,6 +73,6 @@ profile: nbody_seq_pg
 	rm -f gmon.out
 
 clean:
-	rm -rf build nbody_seq nbody_hybrid nbody_seq_pg gmon.out
+	rm -rf build nbody_seq nbody_hybrid nbody_hybrid_asan nbody_seq_pg gmon.out
 
-.PHONY: all test profile clean
+.PHONY: all test asan profile clean
