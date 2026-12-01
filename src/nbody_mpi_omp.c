@@ -16,7 +16,8 @@
  * (so that every rank learns about an input error and exits), then broadcasts
  * the header and the whole state (masses, positions, velocities) once with a
  * single MPI_Bcast, which is simpler than scattering the blocks. The masses
- * never change, so they are not communicated again.
+ * are not communicated again: they change only through merges (below), which
+ * every rank applies identically.
  *
  * Distribution: the bodies are split into P contiguous blocks whose sizes
  * differ by at most one (the first N mod P ranks get one extra body); when
@@ -30,6 +31,18 @@
  * only called outside parallel regions (MPI_THREAD_FUNNELED). Since all the
  * arithmetic is done by the shared kernel, the results do not depend on P or
  * on the thread count.
+ *
+ * Merging (NBODY_MERGE=1, radius factor NBODY_RADIUS_X, see nbody.h and
+ * nbody_seq.c): after the position exchange of every step each thread checks
+ * its sub-block for collisions with nbody_find_collisions (positions at the
+ * previous check in px, py); the pair lists are exchanged with MPI_Allgather
+ * (lengths) and MPI_Allgatherv, and only when there is at least one pair the
+ * velocities are gathered too and every rank applies the same nbody_merge to
+ * the whole state, then recomputes the blocks for the new N. nbody_merge does
+ * not depend on the pair order, so the result equals the sequential one. With
+ * merging off none of this runs. In the timing line below the collision check
+ * counts as computation and the exchange of pairs and velocities as
+ * communication.
  *
  * Timing: if the environment variable NBODY_TIMING is set to 1, rank 0 writes
  * one line to stderr (stdout is unchanged):
@@ -94,7 +107,10 @@ int main(int argc, char **argv)
     nbody_t b;
     memset(&b, 0, sizeof b);
     int ok = 0;
-    if (rank == 0 && nbody_read(argv[1], &b) == 0) {
+    int merge = 0;
+    double radius_x = 1.0;
+    if (rank == 0 && nbody_merge_config(&merge, &radius_x) == 0
+        && nbody_read(argv[1], &b) == 0) {
         ok = 1;
     }
     MPI_Bcast(&ok, 1, MPI_INT, 0, MPI_COMM_WORLD);
@@ -109,6 +125,8 @@ int main(int argc, char **argv)
     MPI_Bcast(&n_ul, 1, MPI_UNSIGNED_LONG, 0, MPI_COMM_WORLD);
     MPI_Bcast(&n_steps, 1, MPI_LONG, 0, MPI_COMM_WORLD);
     MPI_Bcast(&dt, 1, MPI_DOUBLE, 0, MPI_COMM_WORLD);
+    MPI_Bcast(&merge, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    MPI_Bcast(&radius_x, 1, MPI_DOUBLE, 0, MPI_COMM_WORLD);
     const size_t n = (size_t)n_ul;
 
     if (rank != 0) {
@@ -139,6 +157,33 @@ int main(int argc, char **argv)
         displs[r] = (int)f;
     }
 
+    double *px = NULL;
+    double *py = NULL;
+    double *r = NULL;
+    unsigned long *all_pairs = NULL;
+    int *plens = NULL;
+    int *poffs = NULL;
+    nbody_pairs_t local = {NULL, 0, 0};
+    nbody_pairs_t *tpairs = NULL;
+    const int nthreads = omp_get_max_threads();
+    if (merge) {
+        px = malloc(n * sizeof *px);
+        py = malloc(n * sizeof *py);
+        r = malloc(n * sizeof *r);
+        plens = malloc((size_t)nprocs * sizeof *plens);
+        poffs = malloc((size_t)nprocs * sizeof *poffs);
+        tpairs = calloc((size_t)nthreads, sizeof *tpairs);
+        if (px == NULL || py == NULL || r == NULL || plens == NULL || poffs == NULL
+            || tpairs == NULL) {
+            die(rank, "cannot allocate memory for the collision check");
+        }
+        memcpy(px, b.x, n * sizeof *px);
+        memcpy(py, b.y, n * sizeof *py);
+        for (size_t i = 0; i < n; i++) {
+            r[i] = nbody_radius(b.m[i], radius_x);
+        }
+    }
+
     const char *timing_env = getenv("NBODY_TIMING");
     const int timing = timing_env != NULL && strcmp(timing_env, "1") == 0;
     double comp_s = 0.0;
@@ -150,8 +195,84 @@ int main(int argc, char **argv)
                        MPI_COMM_WORLD);
         MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.y, counts, displs, MPI_DOUBLE,
                        MPI_COMM_WORLD);
-        const double t1 = MPI_Wtime();
+        double t1 = MPI_Wtime();
         comm_s += t1 - t0;
+
+        if (merge) {
+            int failed = 0;
+            #pragma omp parallel reduction(|| : failed)
+            {
+                size_t t_first;
+                size_t t_count;
+                nbody_pairs_t *mine = &tpairs[omp_get_thread_num()];
+                block_of(count, (size_t)omp_get_num_threads(), (size_t)omp_get_thread_num(),
+                         &t_first, &t_count);
+                mine->len = 0;
+                failed = nbody_find_collisions(&b, px, py, r, first + t_first, t_count, mine) != 0;
+            }
+            local.len = 0;
+            for (int t = 0; t < nthreads && !failed; t++) {
+                for (size_t k = 0; k < tpairs[t].len; k++) {
+                    if (local.len == local.cap) {
+                        size_t cap = local.cap ? 2 * local.cap : 64;
+                        unsigned long *ij = realloc(local.ij, cap * sizeof *ij);
+                        if (ij == NULL) {
+                            failed = 1;
+                            break;
+                        }
+                        local.ij = ij;
+                        local.cap = cap;
+                    }
+                    local.ij[local.len++] = tpairs[t].ij[k];
+                }
+            }
+            if (failed) {
+                die(rank, "cannot allocate memory for the collision check");
+            }
+            const double t2 = MPI_Wtime();
+            comp_s += t2 - t1;
+
+            int mylen = (int)local.len;
+            MPI_Allgather(&mylen, 1, MPI_INT, plens, 1, MPI_INT, MPI_COMM_WORLD);
+            size_t total = 0;
+            for (int q = 0; q < nprocs; q++) {
+                poffs[q] = (int)total;
+                total += (size_t)plens[q];
+            }
+            if (total > 0) {
+                unsigned long *grown = realloc(all_pairs, total * sizeof *grown);
+                if (grown == NULL) {
+                    die(rank, "cannot allocate memory for the collision pairs");
+                }
+                all_pairs = grown;
+                MPI_Allgatherv(local.ij, mylen, MPI_UNSIGNED_LONG, all_pairs, plens, poffs,
+                               MPI_UNSIGNED_LONG, MPI_COMM_WORLD);
+                MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.vx, counts, displs, MPI_DOUBLE,
+                               MPI_COMM_WORLD);
+                MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.vy, counts, displs, MPI_DOUBLE,
+                               MPI_COMM_WORLD);
+                size_t removed = 0;
+                if (nbody_merge(&b, all_pairs, total / 2, &removed) != 0) {
+                    die(rank, "cannot allocate memory for the collision merge");
+                }
+                for (size_t i = 0; i < b.n; i++) {
+                    r[i] = nbody_radius(b.m[i], radius_x);
+                }
+                block_of(b.n, (size_t)nprocs, (size_t)rank, &first, &count);
+                /* a smaller N never gives a rank more bodies, so ax and ay still fit */
+                for (int q = 0; q < nprocs; q++) {
+                    size_t f;
+                    size_t c;
+                    block_of(b.n, (size_t)nprocs, (size_t)q, &f, &c);
+                    counts[q] = (int)c;
+                    displs[q] = (int)f;
+                }
+            }
+            memcpy(px, b.x, b.n * sizeof *px);
+            memcpy(py, b.y, b.n * sizeof *py);
+            t1 = MPI_Wtime();
+            comm_s += t1 - t2;
+        }
 
         #pragma omp parallel
         {
@@ -210,6 +331,17 @@ int main(int argc, char **argv)
         }
     }
 
+    for (int t = 0; merge && t < nthreads; t++) {
+        free(tpairs[t].ij);
+    }
+    free(tpairs);
+    free(local.ij);
+    free(all_pairs);
+    free(plens);
+    free(poffs);
+    free(px);
+    free(py);
+    free(r);
     free(ax);
     free(ay);
     free(counts);

@@ -11,6 +11,9 @@
  * The force kernel runs the sum for body i as two branch-free loops, j in [0, i)
  * and j in (i, n), which is the same order as one loop over j = 0 .. n - 1 that
  * skips j == i, so results are bit-identical to it.
+ * The optional collision merging (nbody_radius, nbody_find_collisions,
+ * nbody_merge) is at the end; nbody_merge groups the pairs with a union-find
+ * whose root is always the lowest index of the group.
  */
 #include <ctype.h>
 #include <errno.h>
@@ -21,6 +24,7 @@
 #include "nbody.h"
 
 #define TOKEN_MAX 128
+#define PI 3.14159265358979323846
 
 int nbody_alloc(nbody_t *b, size_t n)
 {
@@ -252,4 +256,156 @@ void nbody_update(nbody_t *b, size_t first, size_t count, const double *ax, cons
         b->x[i] += b->vx[i] * dt;
         b->y[i] += b->vy[i] * dt;
     }
+}
+
+int nbody_merge_config(int *on, double *radius_x)
+{
+    const char *merge = getenv("NBODY_MERGE");
+    const char *factor = getenv("NBODY_RADIUS_X");
+    *on = merge != NULL && strcmp(merge, "1") == 0;
+    *radius_x = 1.0;
+    if (factor != NULL) {
+        char *end;
+        errno = 0;
+        double v = strtod(factor, &end);
+        if (end == factor || *end != '\0' || errno != 0 || !isfinite(v) || v <= 0.0) {
+            fprintf(stderr, "NBODY_RADIUS_X must be a finite number > 0, got '%s'\n", factor);
+            return -1;
+        }
+        *radius_x = v;
+    }
+    return 0;
+}
+
+double nbody_radius(double m, double x)
+{
+    return x * cbrt(3.0 * m / (4.0 * PI * NBODY_RHO));
+}
+
+static int pairs_push(nbody_pairs_t *out, size_t i, size_t j)
+{
+    if (out->len + 2 > out->cap) {
+        size_t cap = out->cap ? 2 * out->cap : 64;
+        unsigned long *ij = realloc(out->ij, cap * sizeof *ij);
+        if (ij == NULL) {
+            return -1;
+        }
+        out->ij = ij;
+        out->cap = cap;
+    }
+    out->ij[out->len++] = (unsigned long)i;
+    out->ij[out->len++] = (unsigned long)j;
+    return 0;
+}
+
+int nbody_find_collisions(const nbody_t *b, const double *px, const double *py, const double *r,
+                          size_t first, size_t count, nbody_pairs_t *out)
+{
+    for (size_t i = first; i < first + count; i++) {
+        for (size_t j = i + 1; j < b->n; j++) {
+            const double x0 = px[j] - px[i];
+            const double y0 = py[j] - py[i];
+            const double dx = (b->x[j] - b->x[i]) - x0;
+            const double dy = (b->y[j] - b->y[i]) - y0;
+            const double d2 = dx * dx + dy * dy;
+            double t = 1.0;
+            if (d2 > 0.0) {
+                t = -(x0 * dx + y0 * dy) / d2;
+                t = t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
+            }
+            const double cx = x0 + t * dx;
+            const double cy = y0 + t * dy;
+            const double reach = r[i] + r[j];
+            if (cx * cx + cy * cy < reach * reach && pairs_push(out, i, j) != 0) {
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+static size_t find_root(size_t *parent, size_t i)
+{
+    while (parent[i] != i) {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    return i;
+}
+
+int nbody_merge(nbody_t *b, const unsigned long *ij, size_t npairs, size_t *removed)
+{
+    const size_t n = b->n;
+    *removed = 0;
+    if (npairs == 0) {
+        return 0;
+    }
+    size_t *parent = malloc(n * sizeof *parent);
+    double *sum = malloc(5 * n * sizeof *sum);
+    if (parent == NULL || sum == NULL) {
+        free(parent);
+        free(sum);
+        return -1;
+    }
+    for (size_t i = 0; i < n; i++) {
+        parent[i] = i;
+    }
+    for (size_t k = 0; k < npairs; k++) {
+        size_t a = find_root(parent, ij[2 * k]);
+        size_t c = find_root(parent, ij[2 * k + 1]);
+        if (a != c) {
+            parent[a > c ? a : c] = a < c ? a : c;
+        }
+    }
+    double *mt = sum;
+    double *sx = sum + n;
+    double *sy = sum + 2 * n;
+    double *svx = sum + 3 * n;
+    double *svy = sum + 4 * n;
+    for (size_t i = 0; i < n; i++) {
+        mt[i] = 0.0;
+    }
+    for (size_t i = 0; i < n; i++) {
+        const size_t root = find_root(parent, i);
+        if (root == i) {
+            continue;
+        }
+        if (mt[root] == 0.0) {
+            mt[root] = b->m[root];
+            sx[root] = b->m[root] * b->x[root];
+            sy[root] = b->m[root] * b->y[root];
+            svx[root] = b->m[root] * b->vx[root];
+            svy[root] = b->m[root] * b->vy[root];
+        }
+        mt[root] += b->m[i];
+        sx[root] += b->m[i] * b->x[i];
+        sy[root] += b->m[i] * b->y[i];
+        svx[root] += b->m[i] * b->vx[i];
+        svy[root] += b->m[i] * b->vy[i];
+    }
+    size_t w = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (find_root(parent, i) != i) {
+            continue;
+        }
+        if (mt[i] != 0.0) {
+            b->m[w] = mt[i];
+            b->x[w] = sx[i] / mt[i];
+            b->y[w] = sy[i] / mt[i];
+            b->vx[w] = svx[i] / mt[i];
+            b->vy[w] = svy[i] / mt[i];
+        } else {
+            b->m[w] = b->m[i];
+            b->x[w] = b->x[i];
+            b->y[w] = b->y[i];
+            b->vx[w] = b->vx[i];
+            b->vy[w] = b->vy[i];
+        }
+        w++;
+    }
+    *removed = n - w;
+    b->n = w;
+    free(parent);
+    free(sum);
+    return 0;
 }

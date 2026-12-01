@@ -49,6 +49,31 @@ bit-identical to `nbody_seq` for any number of processes and threads.
   time (maximum over the processes), C the time in the force and update phase and M the time in
   `MPI_Allgatherv`, including waiting for slower processes (both means over the processes).
 
+## Optional merging on collision
+
+```
+NBODY_MERGE=1 ./nbody_seq input.txt                          # real rock radius
+NBODY_MERGE=1 NBODY_RADIUS_X=0.05 OMP_NUM_THREADS=2 mpirun -np 2 ./nbody_hybrid input.txt
+```
+
+Off by default. With `NBODY_MERGE=1` two bodies that touch stick together (perfectly inelastic
+collision): they become one body with the sum of the masses, at the centre of mass, with the
+centre-of-mass velocity, so mass and momentum are conserved and kinetic energy is lost. Each
+body is a sphere of rock density (3000 kg/m^3), radius `NBODY_RADIUS_X` x (3m / 4 pi rho)^(1/3)
+(default factor 1), so a merged body has the volume of its parts. At the start of every step
+the pairs whose straight path since the previous step came closer than the sum of their radii
+are merged, groups (A touching B touching C) at once, into the lowest index; N decreases and
+the output has the final N. The hybrid program checks its own bodies in parallel, exchanges the
+pairs and applies the same merges on every process, so its output stays bit-identical to
+`nbody_seq`. The test suites check head-on, chain and fast pass-through collisions, mass and
+momentum conservation, and the hybrid matrix in merge mode.
+
+In this 2D model the bodies collide far more often than in 3D, so with the real radius a dense
+cluster merges almost completely; a factor of about 0.05 shows a large central body forming
+with smaller bodies around it. In merge mode a run split in two is not identical to one long
+run (the first step of a run only checks the current positions). The benchmarks run with
+merging off.
+
 ## Communication micro-benchmark
 
 ```

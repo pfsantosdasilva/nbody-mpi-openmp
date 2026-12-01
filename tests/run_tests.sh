@@ -14,6 +14,13 @@
 # moves in a straight line, two mirror-image bodies stay exactly symmetric, and
 # tools/energy.py --compare accepts the momentum change and energy drift of a
 # two-body orbit and of a random cluster of 100 identical bodies.
+# Merging (NBODY_MERGE=1, real radius): a head-on pair, a chain A-B-C touching
+# only at neighbours and a pair crossing each other within one step all end as
+# one body; for tests/merge/cluster_100.txt N decreases; in every merge case the
+# total mass is conserved (relative 1e-14) and so is the momentum
+# (tools/energy.py --compare, energy not checked: merging is inelastic). The
+# tests/inputs files whose bodies never touch give the same output with merging
+# on; an invalid NBODY_RADIUS_X gives status 1.
 # The program under test is taken from $BIN (default ./nbody_seq).
 
 BIN="${BIN:-./nbody_seq}"
@@ -136,6 +143,48 @@ physics_check() {
 }
 physics_check orbit_two_body 1e-6
 physics_check random_100 1e-2
+
+final_n() {
+    head -1 "$1" | cut -d' ' -f1
+}
+
+mass_kept() {
+    python3 -I -c 'import sys
+def mass(p):
+    t = open(p).read().split()
+    return sum(float(t[3 + 5 * i]) for i in range(int(t[0])))
+a, b = mass(sys.argv[1]), mass(sys.argv[2])
+sys.exit(0 if abs(a - b) <= 1e-14 * a else 1)' "$1" "$2"
+}
+
+for in in "$DIR"/merge/*.txt; do
+    name="merge $(basename "$in" .txt)"
+    if ! NBODY_MERGE=1 "$BIN" "$in" >"$tmp" 2>/dev/null; then
+        report 1 "$name" "run failed"
+        continue
+    fi
+    n0="$(final_n "$in")"
+    n1="$(final_n "$tmp")"
+    case "$(basename "$in")" in
+    cluster_*) [ "$n1" -lt "$n0" ] ;;
+    *) [ "$n1" -eq 1 ] ;;
+    esac
+    report $? "$name (N $n0 -> $n1)"
+    mass_kept "$in" "$tmp"
+    report $? "$name mass conserved"
+    python3 -I "$DIR/../tools/energy.py" --compare "$in" "$tmp" --energy-tol 1e300 >/dev/null
+    report $? "$name momentum conserved"
+done
+
+for name in line_motion orbit_two_body single_body tiny_values whitespace zero_steps; do
+    NBODY_MERGE=1 "$BIN" "$DIR/inputs/$name.txt" 2>/dev/null | cmp -s - "$DIR/expected/$name.txt"
+    report $? "merge on, no contact: $name unchanged"
+done
+
+err="$(NBODY_MERGE=1 NBODY_RADIUS_X=abc "$BIN" "$DIR/inputs/few_bodies.txt" 2>&1 >/dev/null)"
+rc=$?
+[ "$rc" -eq 1 ] && [ -n "$err" ]
+report $? "invalid NBODY_RADIUS_X" "rc=$rc"
 
 echo "----"
 echo "Passed: $pass  Failed: $fail"

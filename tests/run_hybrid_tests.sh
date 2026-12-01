@@ -12,6 +12,8 @@
 # Prints PASS/FAIL per case and a summary; exits non-zero if any case fails.
 # OMP_WAIT_POLICY=passive is set because oversubscribed runs with busy-waiting
 # threads are about 100 times slower.
+# Every tests/merge/*.txt is also run over the same matrix with NBODY_MERGE=1
+# and compared byte for byte with the sequential program in merge mode.
 # The program under test is taken from $BIN (default ./nbody_hybrid) and the
 # reference from $SEQ (default ./nbody_seq).
 
@@ -42,7 +44,7 @@ run_matrix() {
     local name="$1"
     local in="$2"
     local bad=""
-    "$SEQ" "$in" >"$ref" 2>/dev/null
+    "$SEQ" "$in" >"$ref" 2>/dev/null || bad=" seq failed"
     for p in $PROCS; do
         for t in $THREADS; do
             if ! OMP_NUM_THREADS="$t" timeout -k 5 30 mpirun --oversubscribe -np "$p" "$BIN" "$in" \
@@ -60,6 +62,10 @@ for in in "$DIR"/inputs/*.txt; do
     invalid_*) continue ;;
     esac
     run_matrix "$name (P x T matrix)" "$in"
+done
+
+for in in "$DIR"/merge/*.txt; do
+    NBODY_MERGE=1 run_matrix "merge $(basename "$in" .txt) (P x T matrix)" "$in"
 done
 
 three="$(mktemp)"
