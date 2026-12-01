@@ -273,7 +273,7 @@ def plot_allgather(path, out, prefix, lang, t):
     ax.set_title(t["ag_t"])
     finish(fig, ax, out, prefix + "allgather", lang)
     with (out / f"{prefix}allgather_fit.csv").open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["p", "latency_us", "bandwidth_gbs"])
+        writer = csv.DictWriter(f, fieldnames=["p", "latency_us", "bandwidth_gbs"], lineterminator="\n")
         writer.writeheader()
         writer.writerows(fits)
 

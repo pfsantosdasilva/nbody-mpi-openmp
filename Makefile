@@ -28,6 +28,9 @@
 #   profile        builds nbody_seq_pg (-pg -fno-inline), runs it on a generated
 #                  input (PROFILE_N bodies, PROFILE_STEPS steps) and writes the
 #                  gprof flat profile and call graph to results/gprof_seq.txt.
+#   dist           packs every file tracked by git into nbody-mpi-openmp.tar.gz
+#                  (top directory nbody-mpi-openmp/), which builds and tests
+#                  from scratch with make and make test.
 #   clean          removes build outputs and binaries.
 
 CC      := gcc
@@ -108,7 +111,10 @@ profile: nbody_seq_pg
 	gprof ./nbody_seq_pg gmon.out > results/gprof_seq.txt
 	rm -f gmon.out
 
+dist:
+	git ls-files -z | tar --null -T - --transform 's,^,nbody-mpi-openmp/,' -czf nbody-mpi-openmp.tar.gz
+
 clean:
 	rm -rf build nbody_seq nbody_hybrid nbody_hybrid_asan nbody_seq_pg allgather_bench gmon.out
 
-.PHONY: all test asan allgather-bench bench bench-quick plots profile clean
+.PHONY: all test asan allgather-bench bench bench-quick plots dist profile clean

@@ -117,6 +117,9 @@ make bench BENCH_NAME=B                    # full run (tens of minutes)
 make bench-quick BENCH_NAME=B              # a few minutes, checks the kit
 ```
 
+Step-by-step guide (in Portuguese) for running it on another machine and sending the results
+back: [docs/LEIA-ME-benchmark.md](docs/LEIA-ME-benchmark.md).
+
 `tools/run_bench.sh` builds and tests the programs, runs the `MPI_Allgatherv` micro-benchmark for
 P = 1 .. physical cores and then `tools/run_bench.py`, which:
 
