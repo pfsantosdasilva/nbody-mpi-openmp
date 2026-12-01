@@ -49,6 +49,23 @@ bit-identical to `nbody_seq` for any number of processes and threads.
   time (maximum over the processes), C the time in the force and update phase and M the time in
   `MPI_Allgatherv`, including waiting for slower processes (both means over the processes).
 
+## Viewer
+
+```
+python3 viewer/nbody_view.py                                  # tests/inputs/random_100.txt
+python3 viewer/nbody_view.py --steps 50 input.txt             # any input file
+python3 viewer/nbody_view.py --hybrid 2 1 --merge --steps 50 input.txt
+```
+
+A tkinter + matplotlib window (needs `python3-tk`, matplotlib and numpy) that only draws: every
+frame runs `nbody_seq` (or, with `--hybrid P T`, `mpirun -np P nbody_hybrid` with T threads) for
+K steps on the current state, so what it shows is exactly what the programs compute. Controls:
+open an input, random cluster (N, seed), play / pause / step / reset, steps per frame, trails,
+fixed axes, and "merge on collision" with its radius factor (`--merge [FACTOR]` starts with it
+on). The status line shows the simulated time, N and the energy drift (up to 400 bodies), or
+the number of merges. `--check FRAMES` runs without a window and verifies that the chained
+frames equal one long run.
+
 ## Optional merging on collision
 
 ```
@@ -117,8 +134,11 @@ P = 1 .. physical cores and then `tools/run_bench.py`, which:
   compute and communication time, speedup, efficiency, ns per interaction, IPC, miss rates) and
   `machine.txt` (CPU, caches, compiler, MPI, kernel, perf status).
 
-The results without the inputs are packed into `results_<name>.tar.gz`. `--hostfile FILE`
-runs across several machines; `tools/run_bench.py --help` lists all options.
+The results without the inputs are packed into `results_<name>.tar.gz`. `make plots
+BENCH_NAME=B` draws the charts of `results/B/` (speedup, efficiency, MPI vs OpenMP vs hybrid,
+communication share, cache effects with the L1d / L2 / L3 limits, perf miss rates and IPC,
+`MPI_Allgatherv` latency and bandwidth fit) in English and Portuguese with `tools/plot.py`.
+`--hostfile FILE` runs across several machines; `tools/run_bench.py --help` lists all options.
 
 ## Input format
 

@@ -10,3 +10,4 @@ gmon.out
 *.tar.gz
 __pycache__/
 results/*/inputs/
+results/*/plots/

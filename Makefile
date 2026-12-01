@@ -21,6 +21,10 @@
 #                  results/<name>/ and results_<name>.tar.gz, where the name
 #                  is BENCH_NAME (environment label) or the host name.
 #   bench-quick    the same with --quick (a few minutes, to check the kit).
+#   plots          charts of results/$(BENCH_NAME)/ with tools/plot.py, in
+#                  English and Portuguese, into results/$(BENCH_NAME)/plots/.
+#                  BENCH_NAME (bench, bench-quick, plots) is the environment
+#                  label, for example A; it defaults to the host name.
 #   profile        builds nbody_seq_pg (-pg -fno-inline), runs it on a generated
 #                  input (PROFILE_N bodies, PROFILE_STEPS steps) and writes the
 #                  gprof flat profile and call graph to results/gprof_seq.txt.
@@ -78,11 +82,17 @@ allgather-bench: allgather_bench
 	OMPI_MCA_rmaps_base_oversubscribe=1 sh -c 'h=1; for p in $(ALLGATHER_PROCS); do mpirun -np $$p ./allgather_bench | if [ $$h = 1 ]; then cat; else tail -n +2; fi || exit 1; h=0; done' >$(ALLGATHER_OUT).tmp
 	mv $(ALLGATHER_OUT).tmp $(ALLGATHER_OUT)
 
+BENCH_NAME ?= $(shell hostname)
+
 bench:
-	./tools/run_bench.sh
+	BENCH_NAME=$(BENCH_NAME) ./tools/run_bench.sh
 
 bench-quick:
-	./tools/run_bench.sh --quick
+	BENCH_NAME=$(BENCH_NAME) ./tools/run_bench.sh --quick
+
+plots:
+	python3 tools/plot.py results/$(BENCH_NAME) --lang en --prefix $(BENCH_NAME)_
+	python3 tools/plot.py results/$(BENCH_NAME) --lang pt --prefix $(BENCH_NAME)_pt_
 
 PROFILE_N     ?= 5000
 PROFILE_STEPS ?= 50
@@ -101,4 +111,4 @@ profile: nbody_seq_pg
 clean:
 	rm -rf build nbody_seq nbody_hybrid nbody_hybrid_asan nbody_seq_pg allgather_bench gmon.out
 
-.PHONY: all test asan allgather-bench bench bench-quick profile clean
+.PHONY: all test asan allgather-bench bench bench-quick plots profile clean
