@@ -17,8 +17,12 @@ and draws its Portuguese charts into DIR/figures/ with tools/plot.py (prefix "<L
 An environment without results gets \\env<L>presente = 0 and every other macro set to
 \\pendenteval, so the report still compiles and shows marked placeholders. It also writes
 macros_gprof.tex (share and time of nbody_forces in results/gprof_seq.txt) and
-tab_comparacao.tex (one column per environment). Only configurations with P x T <= the
-physical cores are used. Exit status 1 if environments.txt is missing.
+tab_comparacao.tex (one column per environment), tab_comm_p.tex (communication share
+and speedup of pure MPI per P, smallest and third sweep sizes) and tab_copias.tex (speedup
+in the l3 and ram scenarios against the P copies of the 24 N bytes). Macros also count
+the runs in bench_raw.csv and whether each input gave one output hash. Only
+configurations with P x T <= the physical cores are used. Exit status 1 if
+environments.txt is missing.
 """
 
 import argparse
@@ -37,7 +41,8 @@ NAMES = ["modelo", "nucleos", "logicos", "lum", "ldois", "ltres", "reps", "traba
          "nsSeqMin", "nsSeqMax", "nsRam", "nsParGrande", "lumAntes", "lumDepois", "llcRam",
          "llcGrande", "ipcMed", "ipcRam", "sRamOmp", "sRamMpi", "llcRamOmp", "llcRamMpi",
          "agP", "agLat", "agBanda", "agTempoMax", "agBytesMax", "tSeqMax", "commPassoPeq",
-         "agPeq", "passoPeq"]
+         "agPeq", "passoPeq", "sPeqOmp", "sPeqMpi", "passoPeqOmp", "passoPeqSeq", "mibRam",
+         "copiasLtres", "ghz", "ciclosPerf", "ciclosClock", "mpi", "gcc", "execTotal", "execIguais"]
 
 
 def num(v, d=2):
@@ -68,6 +73,12 @@ def machine_info(path):
                      ("perf", r"perf_counters:\s*(\w+)")):
         m = re.search(pat, text)
         info[key] = m.group(1) if m else ""
+    m = re.search(r"(?:CPU max MHz|CPU MHz máx\.):\s*([\d,.]+)", text)
+    info["mhz"] = float(m.group(1).replace(",", ".")) if m else 0.0
+    m = re.search(r"^mpirun:.*?\(Open MPI\) (\S+)", text, re.M)
+    info["mpi"] = "Open MPI " + m.group(1) if m else "--"
+    m = re.search(r"^gcc:.*?(\d+\.\d+\.\d+)", text, re.M)
+    info["gcc"] = "gcc " + m.group(1) if m else "--"
     m = re.search(r"L1d (\d+) \(per core\)\s+L2 (\d+) \(per core\)\s+L3 (\d+)", text)
     info["l1d"], info["l2"], info["l3"] = (int(v) for v in m.groups()) if m else (0, 0, 0)
     return info
@@ -123,12 +134,34 @@ def env_data(label, res, model):
         m = cfg(k, mpi_full)
         d["comm" + key] = pct(m["comm_fraction"]) if m else "--"
     d["commCfg"] = "\\code{%s}" % mpi_full.replace("_", "\\_")
+    o = cfg(small, "omp_%d" % cores)
     m = cfg(small, mpi_full)
+    d["sPeqOmp"] = num(float(o["speedup"])) if o else "--"
+    d["sPeqMpi"] = num(float(m["speedup"])) if m else "--"
+    steps_small = int(seq(small)["steps"])
+    d["passoPeqSeq"] = num(float(seq(small)["loop_median_s"]) / steps_small * 1e6, 1)
+    if o:
+        d["passoPeqOmp"] = num(float(o["loop_median_s"]) / steps_small * 1e6, 1)
     if m and m["comm_s"]:
         steps = int(m["steps"])
         d["commPassoPeq"] = num(float(m["comm_s"]) / steps * 1e6, 1)
         d["passoPeq"] = num(float(m["loop_median_s"]) / steps * 1e6, 1)
     ns_seq = [float(seq(k)["ns_per_interaction"]) for k in sweep]
+    d["mpi"], d["gcc"] = info["mpi"], info["gcc"]
+    if info["mhz"]:
+        d["ghz"] = num(info["mhz"] / 1000, 1)
+        d["ciclosClock"] = num(statistics.median(ns_seq) * info["mhz"] / 1000, 1)
+    work = [float(seq(k)["cycles"]) / (int(seq(k)["n"]) ** 2 * int(seq(k)["steps"]))
+            for k in sweep if seq(k).get("cycles")]
+    d["ciclosPerf"] = num(statistics.median(work), 1) if work else "--"
+    raw = read_csv(res / "bench_raw.csv") if (res / "bench_raw.csv").exists() else []
+    if raw:
+        d["execTotal"] = str(len(raw))
+        hashes = {}
+        for r in raw:
+            hashes.setdefault(r["input"], set()).add(r["sha256"])
+        one_hash = all(len(h) == 1 and "" not in h for h in hashes.values())
+        d["execIguais"] = "sim" if one_hash else "não"
     d["nsSeqMin"], d["nsSeqMax"] = num(min(ns_seq)), num(max(ns_seq))
     d["nsParGrande"] = num(float(best_full(large)["ns_per_interaction"]))
     lum_n = info["l1d"] // BYTES_PER_BODY
@@ -142,6 +175,9 @@ def env_data(label, res, model):
     if "ram" in by_input:
         ram = seq("ram")
         d["nRam"] = ram["n"]
+        ram_bytes = BYTES_PER_BODY * int(ram["n"])
+        d["mibRam"] = num(ram_bytes / (1 << 20), 1)
+        d["copiasLtres"] = str(info["l3"] // ram_bytes)
         d["nsRam"] = num(float(ram["ns_per_interaction"]))
         d["llcRam"] = pct(ram["llc_miss_rate"])
         d["ipcRam"] = num(float(ram["ipc"])) if ram["ipc"] else "--"
@@ -166,6 +202,9 @@ def env_data(label, res, model):
         d["agPeq"] = num(same[0] * 1e6, 1) if same else "--"
     table = table_rows(inputs, by_input, seq, best_full, cfg, mpi_full, cores)
     cfg_table = config_table(sweep, by_input, cores)
+    d["_l3"] = info["l3"]
+    d["_cores"] = cores
+    d["_rows"] = by_input
     return d, table, cfg_table
 
 
@@ -262,6 +301,55 @@ def write_comparison(gen, envs):
     (gen / "tab_comparacao.tex").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def write_comm_p(gen, data):
+    present = [(label, d) for label, d in data if d is not None]
+    procs = sorted({int(r["np"]) for _, d in present for rs in d["_rows"].values() for r in rs
+                    if r["config"].startswith("mpi_")})
+    lines = ["\\begin{tabular}{ll%s}" % ("c" * len(procs)), "\\toprule",
+             "Ambiente & $N$ & " + " & ".join("$P=%d$" % p for p in procs) + " \\\\", "\\midrule"]
+    for label, d in present:
+        rows = d["_rows"]
+        sweep = sorted((k for k in rows if k.startswith("n")), key=lambda k: int(rows[k][0]["n"]))
+        for k in dict.fromkeys((sweep[0], sweep[min(2, len(sweep) - 1)])):
+            cells = []
+            for p in procs:
+                r = next((r for r in rows[k] if r["config"] == "mpi_%d" % p), None)
+                cells.append("%s (%s)" % (num(100 * float(r["comm_fraction"]), 1),
+                                          num(float(r["speedup"]))) if r else "--")
+            lines.append("%s & %s & %s \\\\" % (label, rows[k][0]["n"], " & ".join(cells)))
+    lines += ["\\bottomrule", "\\end{tabular}"]
+    (gen / "tab_comm_p.tex").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def write_copies(gen, data):
+    lines = ["\\begin{tabular}{llrrrrr}", "\\toprule",
+             "Ambiente (L3) & Config. & $P$ & $P \\cdot 24N$ \\code{l3} & $S_p$ \\code{l3} & "
+             "$P \\cdot 24N$ \\code{ram} & $S_p$ \\code{ram} \\\\", "\\midrule"]
+    for label, d in data:
+        if d is None or "l3" not in d["_rows"] or "ram" not in d["_rows"]:
+            continue
+        rows = d["_rows"]
+        procs = {r["config"]: int(r["np"]) for r in rows["ram"]}
+        names = sorted({r["config"] for k in ("l3", "ram") for r in rows[k]
+                        if cores_of(r) == d["_cores"] and r["config"] != "seq"},
+                       key=lambda c: (procs.get(c, 0), c))
+        for i, c in enumerate(names):
+            cells = []
+            for k in ("l3", "ram"):
+                r = next((r for r in rows[k] if r["config"] == c), None)
+                mib = int(r["np"]) * BYTES_PER_BODY * int(r["n"]) / (1 << 20) if r else 0
+                cells += [num(mib, 1) + "\\,MiB" if r else "--",
+                          num(float(r["speedup"])) if r else "--"]
+            head = "%s (%s)" % (label, size_text(d["_l3"])) if i == 0 else ""
+            lines.append("%s & \\code{%s} & %s & %s \\\\" % (
+                head, c.replace("_", "\\_"), procs.get(c, "--"), " & ".join(cells)))
+        lines.append("\\midrule" if label != data[-1][0] else "")
+    while lines[-1] in ("", "\\midrule"):
+        lines.pop()
+    lines += ["\\bottomrule", "\\end{tabular}"]
+    (gen / "tab_copias.tex").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description="LaTeX data of the report from the results.")
     parser.add_argument("--report", default=str(ROOT / "report"))
@@ -275,6 +363,7 @@ def main():
     gen.mkdir(parents=True, exist_ok=True)
     figs.mkdir(parents=True, exist_ok=True)
     envs = []
+    data = []
     for line in env_file.read_text(encoding="utf-8").splitlines():
         if line.strip() and not line.startswith("#"):
             label, path, model = line.split(None, 2)
@@ -289,9 +378,12 @@ def main():
         else:
             d, table, cfg_table = None, "", ""
         write_env(gen, label, d, table, cfg_table)
+        data.append((label, d))
         print(f"environment {label}: {'data from ' + str(res) if present else 'pending'}")
     write_gprof(gen)
     write_comparison(gen, envs)
+    write_comm_p(gen, data)
+    write_copies(gen, data)
     return 0
 
 

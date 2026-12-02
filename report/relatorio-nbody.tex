@@ -93,7 +93,7 @@ Com todos os \ev{#1}{nucleos} núcleos, o speedup vai de \ev{#1}{sPeq} ($E_p = \
 \end{titlepage}
 
 \begin{abstract}
-Implementamos em C uma simulação gravitacional de $N$ corpos em 2D com uma versão sequencial e uma versão híbrida MPI + OpenMP. O perfil sequencial com \code{gprof} atribui \gprofForcas\,\% do tempo ao cálculo das forças, de custo $O(N^2)$ por passo. Na versão híbrida, os corpos são divididos em blocos contíguos entre os processos MPI, cada bloco é dividido entre threads OpenMP, e a cada passo as posições são trocadas com \code{MPI\_Allgatherv}; as massas são enviadas uma única vez. A saída é bit a bit idêntica à do programa sequencial para qualquer número de processos e threads. No ambiente A (\envAmodelo, \envAnucleos{} núcleos), o speedup com todos os núcleos cresce de \envAsPeq{} com $N=\envAnMin$ a \envAsGrande{} com $N=\envAnMax$, enquanto a fração de comunicação do MPI puro cai de \envAcommPeq\,\% para \envAcommGrande\,\%: o volume trocado cresce com $N$ e o cálculo com $N^2$. Os contadores de hardware mostram a passagem pelos limites de cache, e acima da L3 o MPI puro perde para o OpenMP (\envAsRamMpi{} contra \envAsRamOmp) porque cada processo guarda sua própria cópia das posições na L3 compartilhada.
+Implementamos em C uma simulação gravitacional de $N$ corpos em 2D com uma versão sequencial e uma versão híbrida MPI + OpenMP. O perfil sequencial com \code{gprof} atribui \gprofForcas\,\% do tempo ao cálculo das forças, de custo $O(N^2)$ por passo. Na versão híbrida, os corpos são divididos em blocos contíguos entre os processos MPI, cada bloco é dividido entre threads OpenMP, e a cada passo as posições são trocadas com \code{MPI\_Allgatherv}; as massas são enviadas uma única vez. A saída é bit a bit idêntica à do programa sequencial para qualquer número de processos e threads. No ambiente A (\envAmodelo, \envAnucleos{} núcleos), o speedup com todos os núcleos cresce de \envAsPeq{} com $N=\envAnMin$ a \envAsGrande{} com $N=\envAnMax$, enquanto a fração de comunicação do MPI puro cai de \envAcommPeq\,\% para \envAcommGrande\,\%: o volume trocado cresce com $N$ e o cálculo com $N^2$. Os contadores de hardware mostram a passagem pelos limites de cache, e acima da L3 o MPI puro perde para o OpenMP (\envAsRamMpi{} contra \envAsRamOmp) porque cada processo guarda sua própria cópia das posições na L3 compartilhada. Os ambientes B (\envBmodelo, \envBnucleos{} núcleos) e C (\envCmodelo, \envCnucleos{} núcleos) confirmam essas tendências com mais processos: o speedup com todos os núcleos chega a \envBsGrande{} e \envCsGrande; com $N$ pequeno, a fração de comunicação cresce com $P$ (até \envCcommPeq\,\% com seis processos); e com $N$ grande o speedup cai à medida que as $P$ cópias das posições ultrapassam a L3 (\envCsRamMpi{} no MPI puro contra \envCsRamOmp{} no OpenMP puro, no ambiente C). Nos três ambientes o laço de forças custa cerca de 8 ciclos por interação.
 \end{abstract}
 
 \tableofcontents
@@ -161,25 +161,25 @@ Com \code{NBODY\_MERGE=1}, corpos que se tocam fundem-se numa colisão perfeitam
 \section{Metodologia experimental}
 As medições usam o kit \code{make bench}, idêntico nos três ambientes:
 \begin{itemize}
-\item entradas: uma varredura com $N = 256, 512, \dots, 65536$ e quatro cenários calculados a partir das caches da máquina (\code{l1}, \code{l2}, \code{l3}, \code{ram}); todas as execuções fazem o mesmo trabalho, cerca de $10^9$ interações (\code{N\_STEPS} $= \max(1, 10^9/N^2)$);
+\item entradas: uma varredura com $N = 256, 512, \dots, 65536$ e quatro cenários calculados a partir das caches da máquina (\code{l1}, \code{l2}, \code{l3}, \code{ram}; o gerador limita o cenário \code{ram} a $N = \envAnRam$); todas as execuções fazem o mesmo trabalho, cerca de $10^9$ interações (\code{N\_STEPS} $= \max(1, 10^9/N^2)$);
 \item configurações: sequencial, OpenMP puro ($P=1$), MPI puro ($T=1$) e híbridas, sempre com $P \times T$ até o número de núcleos físicos;
 \item tempo: o laço de passos medido dentro do programa (\code{NBODY\_TIMING=1}), separado em cálculo e comunicação (\code{MPI\_Allgatherv}, incluindo a espera por processos mais lentos); mediana de 3 repetições;
-\item verificação: a saída de toda execução é comparada por SHA-256 com a sequencial;
-\item contadores de hardware: \code{perf stat} com ciclos, instruções e cargas e falhas de L1d e LLC;
+\item verificação: a saída de toda execução é comparada por SHA-256 com a sequencial; nos três ambientes, as \envAexecTotal, \envBexecTotal{} e \envCexecTotal{} execuções produziram, para cada entrada, a mesma saída do programa sequencial;
+\item contadores de hardware: \code{perf stat} com ciclos, instruções e cargas e falhas de L1d e LLC, nos ambientes A e B (no ambiente C, a análise usa os tempos);
 \item comunicação isolada: \code{tools/allgather\_bench.c} mede o \code{MPI\_Allgatherv} de \code{x} e \code{y} com a mesma distribuição em blocos, de 4\,KiB a 4\,MiB.
 \end{itemize}
 
 O speedup é $S_p = T_{seq}/T_p$, com $T_{seq}$ o tempo do programa sequencial na mesma máquina, e a eficiência é $E_p = S_p/p$, com $p = P \times T$. Para relacionar $N$ às caches, consideramos os 24 bytes por corpo lidos pelo laço interno (\code{m}, \code{x}, \code{y}).
 
-\begin{table}[htbp]\centering\small
+\begin{table}[htbp]\centering\footnotesize
 \caption{Ambientes de execução.}\label{tab:ambientes}
-\begin{tabular}{lll}
+\begin{tabular}{llccl}
 \toprule
-Ambiente & CPU & Núcleos físicos / CPUs lógicas \\
+Amb. & CPU & Núcleos / lógicas & GHz máx. & Compilador e MPI \\
 \midrule
-A & \envAmodelo & \envAnucleos{} / \envAlogicos \\
-B & \envBmodelo & \envBnucleos{} / \envBlogicos \\
-C & \envCmodelo & \envCnucleos{} / \envClogicos \\
+A & \envAmodelo & \envAnucleos{} / \envAlogicos & \envAghz & \envAgcc, \envAmpi \\
+B & \envBmodelo & \envBnucleos{} / \envBlogicos & \envBghz & \envBgcc, \envBmpi \\
+C & \envCmodelo & \envCnucleos{} / \envClogicos & \envCghz & \envCgcc, \envCmpi \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -206,7 +206,14 @@ Com $N=\envAnMin$, um passo do MPI puro leva \envApassoPeq\,$\mu$s, dos quais \e
 \FloatBarrier
 \fi
 
-Quanto ao número de processos, o ambiente A tem só dois núcleos; a dependência em $P$ é avaliada nos ambientes B e C, com até \envBnucleos{} e \envCnucleos{} núcleos físicos. Pela análise da Seção~3, espera-se que a fração de comunicação cresça com $P$ para $N$ fixo, já que o cálculo por processo diminui e o volume reunido por processo continua $16N$.
+Quanto ao número de processos, a dependência em $P$ é avaliada nos ambientes B e C, com até \envBnucleos{} e \envCnucleos{} núcleos físicos. Pela análise da Seção~3, a fração de comunicação deve crescer com $P$ para $N$ fixo, já que o cálculo por processo diminui ($N^2/P$) e o volume reunido por processo continua $16N$. A Tabela~\ref{tab:commp} confirma a previsão: em cada linha, a fração cresce com $P$. Com $N=\envCnMin$ no ambiente C, seis processos gastam \envCcommPeq\,\% do laço em comunicação e atingem speedup \envCsPeq{} ($E_p=\envCePeq\,\%$). Com $N$ quatro vezes maior, o cálculo por passo cresce 16 vezes, a fração cai para poucos por cento e o speedup se aproxima de $P$.
+
+No ambiente C, o tempo contado como comunicação com $N=\envCnMin$ fica próximo do custo da própria troca: \envCcommPassoPeq\,$\mu$s por passo, contra \envCagPeq\,$\mu$s do \code{MPI\_Allgatherv} isolado com os mesmos $16N$ bytes. Nesse ambiente, o limite para $N$ pequeno é a latência da troca, que não diminui com $P$, mais do que a espera entre processos observada no ambiente A.
+
+\begin{table}[htbp]\centering\small
+\caption{MPI puro: fração do laço de passos gasta em comunicação (\%) e, entre parênteses, o speedup, por número de processos $P$ e $N$.}\label{tab:commp}
+\input{generated/tab_comm_p}
+\end{table}
 
 \ifnum\envBpresente=1
 \figuraamb{B}{comm}{Ambiente B: fração do laço de passos gasta em comunicação, por $N$ e configuração.}
@@ -231,6 +238,15 @@ Para $N$ pequeno, a taxa de falhas na LLC também é alta, mas o número de aces
 \figuraamb{A}{perf}{Ambiente A: taxas de falhas de L1d e LLC e IPC do programa sequencial em função de $N$.}
 \FloatBarrier
 \fi
+Nos ambientes B e C, as L3 são maiores (\envBltres{} e \envCltres), e o cenário \code{ram} ($N=\envBnRam$, \envBmibRam\,MiB lidos pelo laço interno) ainda cabe nelas com uma única cópia. Por isso o tempo por interação do programa sequencial fica estável em toda a faixa, de \envBnsSeqMin{} a \envBnsSeqMax\,ns no ambiente B e de \envCnsSeqMin{} a \envCnsSeqMax\,ns no ambiente C, e também no cenário \code{ram} (\envBnsRam{} e \envCnsRam\,ns; Figuras~\ref{fig:B-cache} e~\ref{fig:C-cache}).
+
+O que ultrapassa a L3 nesses ambientes é a soma das cópias: cada processo MPI guarda as posições de todos os corpos, e $P$ processos ocupam $P \cdot 24N$ bytes da L3 compartilhada. A Tabela~\ref{tab:copias} ordena as configurações com todos os núcleos pelo número de cópias, nos cenários \code{l3} e \code{ram}: nos três ambientes, o speedup diminui à medida que $P \cdot 24N$ se aproxima do tamanho da L3 e o ultrapassa. No ambiente C, com \code{ram}, cabem \envCcopiasLtres{} cópias na L3: o OpenMP puro ($P=1$) atinge \envCsRamOmp, o híbrido $2 \times 3$ fica próximo dele, e o MPI puro, com seis cópias, cai para \envCsRamMpi. No ambiente B, os contadores mostram a causa: a taxa de falhas na LLC é de \envBllcRamOmp\,\% com OpenMP puro e de \envBllcRamMpi\,\% com MPI puro, e o speedup cai de \envBsRamOmp{} para \envBsRamMpi. O resultado repete, com mais núcleos, o observado no ambiente A: dentro de um nó, as threads OpenMP compartilham uma cópia das posições, e cada processo MPI a mais ocupa outra fatia da L3.
+
+\begin{table}[htbp]\centering\small
+\caption{Speedup com todos os núcleos físicos nos cenários \code{l3} e \code{ram}, em ordem do número de processos $P$ (cópias das posições), com o espaço ocupado pelas cópias ($P \cdot 24N$ bytes).}\label{tab:copias}
+\input{generated/tab_copias}
+\end{table}
+
 \ifnum\envBpresente=1
 \figuraamb{B}{cache}{Ambiente B: tempo por interação em função de $N$, com os limites de cache.}
 \figuraamb{B}{perf}{Ambiente B: contadores de hardware do programa sequencial.}
@@ -238,27 +254,26 @@ Para $N$ pequeno, a taxa de falhas na LLC também é alta, mas o número de aces
 \fi
 \ifnum\envCpresente=1
 \figuraamb{C}{cache}{Ambiente C: tempo por interação em função de $N$, com os limites de cache.}
-\figuraamb{C}{perf}{Ambiente C: contadores de hardware do programa sequencial.}
 \FloatBarrier
 \fi
 
 \section{Comparação entre os ambientes}
 A Tabela~\ref{tab:comparacao} reúne os principais números de cada ambiente.
 
-\begin{table}[htbp]\centering\small
-\caption{Comparação entre os ambientes (\pendenteval: dados pendentes).}\label{tab:comparacao}
+\begin{table}[htbp]\centering\footnotesize
+\caption{Comparação entre os ambientes.}\label{tab:comparacao}
 \input{generated/tab_comparacao}
 \end{table}
 
-\newcommand{\comparaamb}[1]{%
-\ifnum\ev{#1}{presente}=1
-No ambiente #1 (\ev{#1}{modelo}, \ev{#1}{nucleos} núcleos físicos), o speedup com todos os núcleos vai de \ev{#1}{sPeq} ($E_p=\ev{#1}{ePeq}\,\%$) com $N=\ev{#1}{nMin}$ a \ev{#1}{sGrande} ($E_p=\ev{#1}{eGrande}\,\%$) com $N=\ev{#1}{nMax}$, e a comunicação do MPI puro (\ev{#1}{commCfg}) ocupa \ev{#1}{commPeq}\,\% do laço com $N=\ev{#1}{nMin}$, contra \envAcommPeq\,\% no ambiente A com dois processos. O \code{MPI\_Allgatherv} com $P=\ev{#1}{agP}$ tem latência de \ev{#1}{agLat}\,$\mu$s e banda de \ev{#1}{agBanda}\,GB/s.
-\fi}
-\comparaamb{B}
+\paragraph{Desempenho por núcleo.} O tempo por interação do programa sequencial é de cerca de \envAnsSeqMin{} ns no ambiente A, \envBnsSeqMin{} ns no B e \envCnsSeqMin{} ns no C. Em ciclos, os três ambientes ficam próximos: \envAciclosPerf{} e \envBciclosPerf{} ciclos por interação pelos contadores de A e B, e cerca de \envCciclosClock{} ciclos em C, estimados pelo clock máximo de \envCghz\,GHz. As três CPUs têm núcleos da mesma família, e o laço de forças é limitado pelo cálculo (raiz quadrada e divisão), não pela memória, enquanto os dados cabem na cache; a diferença entre os ambientes vem, portanto, principalmente do clock.
 
-\comparaamb{C}
+\paragraph{Speedup com $N$ grande.} Com $N=\envAnMax$, o speedup com todos os núcleos é \envAsGrande{} em A ($E_p=\envAeGrande\,\%$), \envBsGrande{} em B ($E_p=\envBeGrande\,\%$) e \envCsGrande{} em C ($E_p=\envCeGrande\,\%$). A eficiência um pouco menor de C é compatível com o turbo do \envCmodelo, cuja frequência máxima diminui quando mais núcleos estão ativos (de 4,6\,GHz com um núcleo para 4,3\,GHz com seis, segundo as tabelas de turbo publicadas para esse processador, uma razão de 0,93). O \envAmodelo{} não tem turbo, e o ambiente B informa clock máximo igual à frequência base do processador (\envBghz\,GHz); nesses dois ambientes, a eficiência fica perto de 100\,\%.
 
-\pendente{Texto final da comparação entre A, B e C a revisar quando os resultados de B e C chegarem (efeito de $P$ na fração de comunicação e no speedup, diferenças de cache entre as arquiteturas).}
+\paragraph{Comunicação e número de processos.} Com $N$ pequeno, a comunicação limita o speedup nos três ambientes, e seu peso cresce com $P$ (Tabela~\ref{tab:commp}). A latência medida do \code{MPI\_Allgatherv} é de \envAagLat\,$\mu$s em A ($P=\envAagP$), \envBagLat\,$\mu$s em B ($P=\envBagP$, \envBmpi) e \envCagLat\,$\mu$s em C ($P=\envCagP$, \envCmpi), com banda entre \envBagBanda{} e \envAagBanda\,GB/s. Como as versões do Open MPI e o número de processos diferem, esses valores indicam a ordem de grandeza do custo de um passo de troca (alguns microssegundos) em memória compartilhada.
+
+\paragraph{OpenMP, MPI e híbrido.} Com $N=\envCnMin$, o MPI puro supera o OpenMP puro em todos os ambientes: speedup \envAsPeqMpi{} contra \envAsPeqOmp{} em A, \envBsPeqMpi{} contra \envBsPeqOmp{} em B e \envCsPeqMpi{} contra \envCsPeqOmp{} em C. No OpenMP, cada passo abre uma região paralela e passa por uma barreira entre forças e atualização, e o kit usa espera passiva (\code{OMP\_WAIT\_POLICY=passive}), com as threads acordadas a cada passo. No ambiente B, um passo do OpenMP com quatro threads leva \envBpassoPeqOmp\,$\mu$s, quase o mesmo que o passo sequencial (\envBpassoPeqSeq\,$\mu$s): o custo de sincronizar as threads é da ordem do cálculo do passo inteiro. Os processos MPI ficam ativos durante toda a execução e sincronizam uma vez por passo, no \code{MPI\_Allgatherv}. Com $N$ maior, essas diferenças diminuem (Tabelas~\ref{tab:cfgB} e~\ref{tab:cfgC}); acima do tamanho da L3, OpenMP puro e híbrido com poucos processos ficam à frente, porque mantêm menos cópias das posições (Tabela~\ref{tab:copias}).
+
+\paragraph{Síntese.} A melhor configuração depende de $N$ e da cache: MPI puro para $N$ pequeno, em que a sincronização por passo domina; qualquer uma das três formas para $N$ intermediário, com speedups próximos entre si; e poucos processos com threads OpenMP quando $P \cdot 24N$ passa da L3. Num cluster, a mesma organização vale por nó: um processo MPI por nó (ou por soquete) mantém uma cópia das posições na L3, as threads OpenMP dividem o bloco do processo, e o \code{MPI\_Allgatherv} entre nós troca os mesmos $16N$ bytes por passo.
 
 \section{Reprodução}
 \begin{lstlisting}[language=bash,caption={Compilação, testes, benchmark e relatório.}]
@@ -272,8 +287,7 @@ O guia \code{docs/LEIA-ME-benchmark.md} descreve como executar o benchmark em ou
 
 \section{Conclusão}
 O cálculo das forças, $O(N^2)$, é o gargalo do programa sequencial e é exatamente a parte paralelizada: cada processo MPI calcula um bloco contíguo de corpos, dividido entre threads OpenMP, e uma troca \code{MPI\_Allgatherv} de $16N$ bytes por passo mantém todas as posições atualizadas. A saída é idêntica à sequencial para qualquer combinação de processos e threads. No ambiente A, a comunicação domina apenas para $N$ pequeno, em que cada passo é curto e o ponto de sincronização do \code{MPI\_Allgatherv} pesa (\envAcommPeq\,\% com $N=\envAnMin$); a partir de alguns milhares de corpos o speedup se aproxima do número de núcleos (\envAsGrande{} com $N=\envAnMax$). Acima da L3, o OpenMP aproveita melhor a cache compartilhada do que o MPI, o que favorece um processo MPI por nó com threads OpenMP dentro dele.
-\ifnum\envBpresente=1\else
-A dependência do speedup com o número de processos e a comparação entre arquiteturas serão completadas com os ambientes B e C.
-\fi
+
+Os ambientes B e C, com quatro e seis núcleos, confirmam as previsões da análise com mais processos. O speedup com $N=\envAnMax$ chega a \envBsGrande{} e \envCsGrande. Para $N$ fixo, a fração de comunicação cresce com $P$, já que o cálculo por processo diminui e a troca continua com $16N$ bytes, e para $P$ fixo ela cai com $N$. Com $N$ grande, o fator decisivo passa a ser a cache: as $P$ cópias das posições mantidas pelo MPI puro disputam a L3 compartilhada, e o speedup cai quando elas passam do tamanho da L3, enquanto OpenMP e híbridos com poucos processos mantêm a eficiência. Nos três ambientes, o laço de forças custa cerca de 8 ciclos por interação, e a diferença de desempenho entre as máquinas vem do clock e do número de núcleos.
 
 \end{document}

@@ -209,6 +209,24 @@ C & \envCmodelo & \envCnucleos \\
 \end{frame}
 \fi
 
+\begin{frame}{Ambientes B e C: comunicação e cópias na L3}
+\begin{columns}[T]
+\begin{column}{0.42\textwidth}
+\small
+\begin{itemize}
+\item $N$ pequeno: a comunicação cresce com $P$ (C, $N=\envCnMin$: \envCcommPeq\,\% com 6 processos)
+\item MPI puro supera OpenMP puro com $N$ pequeno: \envCsPeqMpi{} contra \envCsPeqOmp{} em C (sincronização das threads a cada passo)
+\item $N$ grande: cada processo guarda $24N$ bytes de posições; o speedup cai quando $P \cdot 24N$ passa da L3
+\item B: falhas LLC \envBllcRamOmp\,\% (OpenMP) contra \envBllcRamMpi\,\% (MPI)
+\end{itemize}
+\end{column}
+\begin{column}{0.58\textwidth}
+\centering\tiny
+\resizebox{\linewidth}{!}{\input{../report/generated/tab_copias}}
+\end{column}
+\end{columns}
+\end{frame}
+
 \begin{frame}{Comparação entre os ambientes}
 \centering\scriptsize
 \input{../report/generated/tab_comparacao}
@@ -228,10 +246,9 @@ C & \envCmodelo & \envCnucleos \\
 \item O cálculo das forças, $O(N^2)$, é o gargalo e é a parte paralelizada
 \item Blocos por processo + threads por bloco + \code{MPI\_Allgatherv} de $16N$ bytes por passo; saída idêntica à sequencial
 \item A comunicação pesa para $N$ pequeno (passo curto, sincronização por passo) e some para $N$ grande: o speedup se aproxima do número de núcleos
+\item Mais processos (B e C): speedup \envBsGrande{} com 4 núcleos e \envCsGrande{} com 6; a fração de comunicação cresce com $P$
 \item Acima da L3, o OpenMP usa melhor a cache compartilhada: um processo MPI por nó com threads OpenMP
-\ifnum\envBpresente=1\else
-\item Escalabilidade com mais processos: ambientes B e C (pendentes)
-\fi
+\item Cerca de 8 ciclos por interação nos três ambientes: a diferença vem do clock e do número de núcleos
 \end{itemize}
 \end{frame}
 
