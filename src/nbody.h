@@ -20,9 +20,10 @@
  *
  * Physics (SI units): NBODY_G = 6.67430e-11 is the gravitational constant and
  * NBODY_EPS2 = 1e12 m^2 is the squared Plummer softening length (1000 km). The
- * reference systems are clusters of identical bodies about 1e8 m across, and
- * the softening is about 1 % of that size: it keeps the force finite in close
- * encounters between bodies, so the explicit integrator conserves energy,
+ * reference systems are clusters of bodies with random masses (1e20 to 5e21 kg,
+ * tools/gen_input.py) about 1e8 m across, and the softening is about 1 % of
+ * that size: it keeps the force finite in close encounters between bodies, so
+ * the explicit integrator conserves energy,
  * while bodies farther apart than a few softening lengths feel ordinary
  * Newtonian gravity. tools/energy.py uses the same two constants and must be
  * kept in sync.

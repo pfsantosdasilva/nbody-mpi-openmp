@@ -187,8 +187,9 @@ d = r_j - r_i,  r2 = |d|^2 + EPS2,  a_i += G m_j d / (r2 sqrt(r2))
 
 - `G = 6.67430e-11` and the Plummer softening `EPS2 = 1e12` m^2, a softening length of
   1000 km (`NBODY_G`, `NBODY_EPS2` in `src/nbody.h`). The reference systems are clusters of
-  identical bodies about 1e8 m across; the softening, about 1 % of that size, keeps the
-  force finite in close encounters so that energy is conserved.
+  bodies with random masses (1e20 to 5e21 kg, `tools/gen_input.py`) about 1e8 m across; the
+  softening, about 1 % of that size, keeps the force finite in close encounters so that energy
+  is conserved.
 - Each step first computes the accelerations of all bodies from the positions at the start of
   the step, then updates every body with semi-implicit Euler: `v += a dt`, then `x += v dt`
   (using the new velocity).
