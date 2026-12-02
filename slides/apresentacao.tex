@@ -138,13 +138,13 @@ for (long step = 0; step < n_steps; step++) {
 \end{itemize}
 \medskip
 \centering\small
-\begin{tabular}{lll}
+\begin{tabular}{llccl}
 \toprule
-Ambiente & CPU & Núcleos físicos \\
+Ambiente & CPU & Núcleos físicos & L3 & Clock máx. \\
 \midrule
-A & \envAmodelo & \envAnucleos \\
-B & \envBmodelo & \envBnucleos \\
-C & \envCmodelo & \envCnucleos \\
+A & \envAmodelo & \envAnucleos & \envAltres & \envAghz\,GHz \\
+B & \envBmodelo & \envBnucleos & \envBltres & \envBghz\,GHz \\
+C & \envCmodelo & \envCnucleos & \envCltres & \envCghz\,GHz \\
 \bottomrule
 \end{tabular}
 \end{frame}
@@ -197,39 +197,82 @@ C & \envCmodelo & \envCnucleos \\
 \end{frame}
 
 \ifnum\envBpresente=1
-\begin{frame}{Ambientes B e C: escalabilidade com $P$}
+\begin{frame}{5. Ambientes B e C: speedup com mais núcleos}
 \begin{columns}
 \begin{column}{0.5\textwidth}\centering\figura{B_speedup}{0.5\textheight}\par\small Ambiente B (\envBnucleos{} núcleos)\end{column}
 \begin{column}{0.5\textwidth}\centering\ifnum\envCpresente=1 \figura{C_speedup}{0.5\textheight}\par\small Ambiente C (\envCnucleos{} núcleos)\else\pendente{Ambiente C (\envCmodelo).}\fi\end{column}
 \end{columns}
-\end{frame}
-\else
-\begin{frame}{Ambientes B e C: escalabilidade com $P$}
-\pendente{Resultados dos ambientes B (\envBmodelo) e C (\envCmodelo) ainda não recebidos; \code{make slides} preenche este slide e o seguinte.}
-\end{frame}
-\fi
-
-\begin{frame}{Ambientes B e C: comunicação e cópias na L3}
-\begin{columns}[T]
-\begin{column}{0.42\textwidth}
+\medskip
 \small
 \begin{itemize}
-\item $N$ pequeno: a comunicação cresce com $P$ (C, $N=\envCnMin$: \envCcommPeq\,\% com 6 processos)
-\item MPI puro supera OpenMP puro com $N$ pequeno: \envCsPeqMpi{} contra \envCsPeqOmp{} em C (sincronização das threads a cada passo)
-\item $N$ grande: cada processo guarda $24N$ bytes de posições; o speedup cai quando $P \cdot 24N$ passa da L3
+\item B: $S_p$ de \envBsPeq{} ($N=\envBnMin$) a \textbf{\envBsGrande} ($N=\envBnMax$, $E_p=\envBeGrande\,\%$)
+\item C: $S_p$ de \envCsPeq{} ($N=\envCnMin$) a \textbf{\envCsGrande} ($N=\envCnMax$, $E_p=\envCeGrande\,\%$); o turbo do i7 baixa o clock com 6 núcleos ativos
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Comunicação com mais processos}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}\centering\figura{C_comm}{0.42\textheight}\par\scriptsize Ambiente C\end{column}
+\begin{column}{0.52\textwidth}\centering\scriptsize
+MPI puro: comunicação (\%) e speedup\par\smallskip
+\resizebox{\linewidth}{!}{\input{../report/generated/tab_comm_p}}
+\end{column}
+\end{columns}
+\medskip
+\small
+\begin{itemize}
+\item $N$ fixo: cálculo por processo $N^2/P$, troca sempre $16N$ bytes $\Rightarrow$ a fração \textbf{cresce com $P$} (C: \envCcommPeq\,\% com 6 processos e $N=\envCnMin$)
+\item $N$ $4\times$ maior: cálculo $16\times$ maior, fração de poucos por cento
+\item C, $N=\envCnMin$: \envCcommPassoPeq\,$\mu$s de comunicação por passo $\approx$ \envCagPeq\,$\mu$s da troca isolada (latência)
+\end{itemize}
+\end{frame}
+
+\begin{frame}{OpenMP, MPI e híbrido com 6 núcleos (ambiente C)}
+\begin{columns}
+\begin{column}{0.55\textwidth}\centering\figura{C_modes}{0.52\textheight}\end{column}
+\begin{column}{0.45\textwidth}
+\small
+\begin{itemize}
+\item $N$ pequeno: \textbf{MPI puro} vence (\envCsPeqMpi{} contra \envCsPeqOmp{} do OpenMP): o OpenMP abre uma região paralela e passa por uma barreira a cada passo
+\item B, $N=\envBnMin$: passo OpenMP de \envBpassoPeqOmp\,$\mu$s contra \envBpassoPeqSeq\,$\mu$s do sequencial
+\item $N$ intermediário: as três formas ficam próximas
+\item Acima da L3: \textbf{OpenMP e híbrido} com poucos processos à frente (próximo slide)
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Cópias das posições na L3 (ambientes A, B e C)}
+\begin{columns}[T]
+\begin{column}{0.40\textwidth}
+\small
+\begin{itemize}
+\item Cada processo MPI guarda as posições de todos os corpos: $P$ processos ocupam $P \cdot 24N$ bytes da L3
+\item O speedup cai quando $P \cdot 24N$ passa da L3
+\item C, \code{ram}: OpenMP \envCsRamOmp{} contra MPI \envCsRamMpi
 \item B: falhas LLC \envBllcRamOmp\,\% (OpenMP) contra \envBllcRamMpi\,\% (MPI)
 \end{itemize}
 \end{column}
-\begin{column}{0.58\textwidth}
+\begin{column}{0.60\textwidth}
 \centering\tiny
 \resizebox{\linewidth}{!}{\input{../report/generated/tab_copias}}
 \end{column}
 \end{columns}
 \end{frame}
+\else
+\begin{frame}{Ambientes B e C: escalabilidade com $P$}
+\pendente{Resultados dos ambientes B (\envBmodelo) e C (\envCmodelo) ainda não recebidos; \code{make slides} preenche estes slides.}
+\end{frame}
+\fi
 
 \begin{frame}{Comparação entre os ambientes}
 \centering\scriptsize
 \input{../report/generated/tab_comparacao}
+\par\medskip\raggedright\small
+\begin{itemize}
+\item Ciclos por interação: \envAciclosPerf{} (A) e \envBciclosPerf{} (B) pelos contadores, $\approx$\envCciclosClock{} (C) pelo clock: mesma família de núcleos, laço limitado pelo cálculo
+\item A diferença entre as máquinas vem do clock e do número de núcleos
+\end{itemize}
 \end{frame}
 
 \begin{frame}{Demonstração}
