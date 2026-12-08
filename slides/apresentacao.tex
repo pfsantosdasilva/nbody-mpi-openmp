@@ -2,8 +2,11 @@
 % N-body simulation. It uses the macros, tables and charts that tools/report_data.py writes
 % into ../report/generated and ../report/figures, so the numbers always match the report;
 % "make slides" runs report-data, compiles twice and names the PDF
-% Apresentação-N-Corpos-MPI-OpenMP.pdf. Environments without results show a marked
-% placeholder (\pendente) and "--" (\pendenteval).
+% Apresentação-N-Corpos-MPI-OpenMP.pdf. Frames 1-8 are the physics: the model and its
+% code, the initial conditions and the merging option, with the fis_* charts written by
+% tools/physics_figures.py ("make physics-figures"); frames 9-13 are the parallel version
+% and the results. Environments without results show a marked placeholder (\pendente)
+% and "--" (\pendenteval).
 \documentclass[11pt,aspectratio=169]{beamer}
 
 \usepackage[utf8]{inputenc}
@@ -28,6 +31,7 @@
 \newcommand{\pendente}[1]{\begin{center}\fcolorbox{red!60!black}{yellow!20}{\parbox{0.85\linewidth}{\centering\textbf{Dados pendentes.} #1}}\end{center}}
 \newcommand{\ev}[2]{\csname env#1#2\endcsname}
 \newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\figuraw}[2]{\IfFileExists{../report/figures/#1.pdf}{\includegraphics[width=#2]{#1}}{\pendente{Figura #1 pendente.}}}
 \newcommand{\figura}[2]{\IfFileExists{../report/figures/#1.pdf}{\includegraphics[height=#2]{#1}}{\pendente{Figura #1 pendente.}}}
 
 \input{../report/generated/macros_A}
@@ -47,47 +51,216 @@
 \titlepage
 \end{frame}
 
-\begin{frame}{O problema}
-\begin{itemize}
-\item $N$ corpos em 2D sob gravitação mútua; a cada passo $\Delta t$:
+\begin{frame}[fragile]{1. O modelo físico e onde ele está no código}
 \[
 \mathbf{a}_i = \sum_{j \ne i} \frac{G\, m_j\, (\mathbf{r}_j - \mathbf{r}_i)}{\left(|\mathbf{r}_j - \mathbf{r}_i|^2 + \varepsilon^2\right)^{3/2}}, \qquad
 \mathbf{v}_i \mathrel{+}= \mathbf{a}_i \Delta t, \qquad \mathbf{r}_i \mathrel{+}= \mathbf{v}_i \Delta t
 \]
-\item Forças: $N(N-1)$ interações por passo, $O(N^2)$; atualização: $O(N)$
-\item Entrada e saída: \code{N N\_STEPS dt} + uma linha \code{massa x y vx vy} por corpo
-\item Entradas de medição: nuvem fria ($Q = 0{,}1$) de massas aleatórias, que colapsa num núcleo ligado
-\item Dois programas sobre o mesmo núcleo: \code{nbody\_seq} e \code{nbody\_hybrid} (MPI + OpenMP)
-\end{itemize}
-\end{frame}
-
-\begin{frame}{1. Perfil sequencial}
+\begin{columns}[T]
+\begin{column}{0.40\textwidth}
+\footnotesize
 \begin{itemize}
-\item \code{gprof}, $N = 5000$, 50 passos: \textbf{\gprofForcas\,\%} do tempo em \code{nbody\_forces}
-\item Dobrar $N$ multiplica o tempo por $4{,}02$: confirma $O(N^2)$
-\item Antes de paralelizar: laço interno dividido em $j < i$ e $j > i$, sem desvio
-  \begin{itemize}
-  \item mesma ordem de soma $\Rightarrow$ saída bit a bit igual
-  \item \code{nbody\_forces}: 7,46\,s $\rightarrow$ 4,84\,s ($1{,}54\times$)
-  \end{itemize}
-\item Esse mesmo núcleo é usado por todas as versões
-\end{itemize}
-\end{frame}
-
-\begin{frame}{2. Decomposição e padrão de comunicação}
-\begin{columns}
-\begin{column}{0.48\textwidth}
-\begin{itemize}
-\item Cada $\mathbf{a}_i$ é independente: blocos contíguos de $N/P$ corpos por processo, divididos entre $T$ threads
-\item Cada bloco precisa das posições de \textbf{todos}: padrão \textit{all-to-all}
-\item \code{MPI\_Allgatherv} de \code{x} e \code{y}: $16N$ bytes por passo
-\item Massas: enviadas uma única vez
-\item Cálculo $\propto N^2/P$, comunicação $\propto N$
+\item $N$ corpos em 2D, unidades SI, $G = 6{,}674 \cdot 10^{-11}$
+\item Suavização de Plummer $\varepsilon = 1000$\,km (\code{NBODY\_EPS2} $= 10^{12}$\,m$^2$): força finita em encontros próximos
+\item Euler semi-implícito: primeiro todas as forças, depois $\mathbf{v}$, depois $\mathbf{r}$ com o novo $\mathbf{v}$
+\item $N(N-1)$ interações por passo: $O(N^2)$
+\item Soma sempre em $j = 0 \dots N-1$: resultado bit a bit reprodutível
 \end{itemize}
 \end{column}
-\begin{column}{0.50\textwidth}
+\begin{column}{0.58\textwidth}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize]
+/* src/nbody.c: nbody_forces (parte j < i) */
+for (size_t j = 0; j < i; j++) {
+    const double dx = x[j] - xi;
+    const double dy = y[j] - yi;
+    const double r2 = dx * dx + dy * dy + NBODY_EPS2;
+    const double inv = 1.0 / (r2 * sqrt(r2));
+    const double s = NBODY_G * m[j] * inv;
+    sx += s * dx;
+    sy += s * dy;
+}
+/* src/nbody.c: nbody_update */
+b->vx[i] += ax[k] * dt;
+b->vy[i] += ay[k] * dt;
+b->x[i] += b->vx[i] * dt;
+b->y[i] += b->vy[i] * dt;
+\end{lstlisting}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{2. Distribuição aleatória: quadrado ou disco?}
+\centering\figuraw{fis_disco}{\linewidth}
+\begin{itemize}\footnotesize
+\item Quadrado ($x$, $y$ uniformes): os cantos quebram a simetria, o colapso herdaria a forma do quadrado
+\item Disco: simetria circular; $\varphi$ uniforme em $[0, 2\pi)$
+\item Sortear $r = R\,u$ concentra corpos no centro: a área de um anel de largura $dr$ cresce com $r$ ($2\pi r\,dr$)
+\item $r = R\sqrt{u}$: $P(\text{raio} < r) = (r/R)^2$, a fração da área $\Rightarrow$ densidade uniforme no disco
+\end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{3. O gerador de entrada: massas e posições}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\begin{lstlisting}[language=Python, basicstyle=\ttfamily\scriptsize, title={\scriptsize\code{tools/gen\_input.py}: \code{make\_bodies}}]
+MASS_MIN = 1e20
+MASS_MAX = 5e21
+RADIUS = 5e7
+
+rng = random.Random(seed)
+for _ in range(n):
+    mass = rng.uniform(MASS_MIN, MASS_MAX)
+    r = RADIUS * math.sqrt(rng.random())
+    phi = 2.0 * math.pi * rng.random()
+    x = r * math.cos(phi)
+    y = r * math.sin(phi)
+    vx = rng.uniform(-1.0, 1.0)
+    vy = rng.uniform(-1.0, 1.0)
+    bodies.append([mass, x, y, vx, vy])
+\end{lstlisting}
+\end{column}
+\begin{column}{0.43\textwidth}
+\footnotesize
+\begin{itemize}
+\item Massas uniformes de $10^{20}$ a $5 \cdot 10^{21}$\,kg (pequenas luas e asteroides grandes)
+\item Disco de raio $R = 50$ mil km; $\varepsilon \approx 1\,\%$ do tamanho
+\item Semente fixa: mesma entrada em todas as máquinas e repetições
+\item Sem corpo central: todos os corpos interagem com peso parecido
+\item As velocidades sorteadas aqui são só direções: a escala vem da energia (slides 6 e 7)
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{4. A ideia do anel}
+\begin{columns}[T]
+\begin{column}{0.40\textwidth}
+\footnotesize
+\begin{itemize}
+\item Em vez de uma nuvem, um arranjo ordenado com resposta conhecida: corpos igualmente espaçados num círculo, girando
+\item Se cada corpo tiver a velocidade circular $v = \sqrt{a_r\, r}$, o anel deveria girar como um corpo rígido: fácil de verificar visualmente
+\item Variantes pensadas: disco em rotação, corpo central com um anel em volta (sistema planetário)
+\item $a_r$ calculado com a mesma força do programa em C (com $\varepsilon$), para cada corpo em $t = 0$
+\end{itemize}
+\end{column}
+\begin{column}{0.58\textwidth}
+\begin{lstlisting}[language=Python, basicstyle=\ttfamily\scriptsize, title={\scriptsize\code{tools/physics\_figures.py}: \code{ring\_bodies}}]
+a = np.array([[rng.uniform(MASS_MIN, MASS_MAX),
+               RADIUS * math.cos(2 * math.pi * k / n),
+               RADIUS * math.sin(2 * math.pi * k / n),
+               0.0, 0.0] for k in range(n)])
+ax, ay = accelerations(a)
+r = np.hypot(a[:, 1], a[:, 2])
+ar = -(ax * a[:, 1] + ay * a[:, 2]) / r
+v = np.sqrt(np.maximum(ar, 0.0) * r)
+a[:, 3] = -v * a[:, 2] / r
+a[:, 4] = v * a[:, 1] / r
+\end{lstlisting}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{5. Por que o anel não funciona}
+\centering\figuraw{fis_anel}{0.92\linewidth}
+\begin{itemize}\footnotesize
+\item 200 corpos com massas aleatórias: forças desiguais, a simetria se quebra logo
+\item Em $1/4$ de período o anel já virou aglomerados; em 1 período se desfez
+\item Um anel que gira pela própria gravidade é instável (Maxwell, anéis de Saturno): só se mantém com um corpo central dominante
+\item Com o corpo central, os demais quase não interagem entre si: não é mais um problema de $N$ corpos
+\item O custo é o mesmo $O(N^2)$ em qualquer arranjo: ficamos com a nuvem aleatória
+\end{itemize}
+\end{frame}
+
+\begin{frame}{6. Energia inicial: matemática \textit{vs.} física}
+\begin{columns}
+\begin{column}{0.52\textwidth}
+\centering\figuraw{fis_energia}{\linewidth}
+\end{column}
+\begin{column}{0.48\textwidth}
+\footnotesize
+\begin{itemize}
+\item Matematicamente, qualquer velocidade é uma entrada válida
+\item Primeiro gerador: componentes sorteadas até 2\,km/s
+\item Razão virial $Q = K/|W|$: $K \propto N$, mas $|W| \propto N^2$ $\Rightarrow$ $Q \approx 462/N$
+\item $N = 100$: $Q \approx 4{,}6$, a nuvem se dispersa; $N = 65536$: $Q \approx 0{,}007$, queda livre: a dinâmica mudava com $N$
+\item Fisicamente, um sistema ligado pela gravidade tem energia moderada: $2K + W = 0$ no equilíbrio ($Q = 0{,}5$)
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{7. Razão virial fixa: $Q = 0{,}1$, a nuvem fria que colapsa}
+\begin{columns}
+\begin{column}{0.42\textwidth}
+\centering\figuraw{fis_colapso}{\linewidth}
+\end{column}
+\begin{column}{0.58\textwidth}
+\begin{lstlisting}[language=Python, basicstyle=\ttfamily\tiny, title={\scriptsize\code{tools/gen\_input.py}: escala das velocidades}]
+for b in bodies:
+    b[3] -= cvx
+    b[4] -= cvy
+    kinetic += 0.5 * b[0] * (b[3] * b[3] + b[4] * b[4])
+potential = (8.0 / (3.0 * math.pi)) * G \
+    * (total * total - sum(b[0] * b[0] for b in bodies)) / RADIUS
+scale = math.sqrt(virial * potential / kinetic)
+\end{lstlisting}
+\footnotesize
+\begin{itemize}
+\item Remove a velocidade do centro de massa; $|W|$ do disco uniforme; escala para $K = 0{,}1\,|W|$
+\item Velocidade fixa: com $N = 100$ só 11\,\% da massa fica ligada; com $N = 1000$, tudo
+\item $Q = 0{,}1$: o mesmo comportamento para qualquer $N$: colapso num núcleo ligado (92 a 100\,\% da massa) e alguns corpos ejetados
+\item Todas as entradas de medição usam $Q = 0{,}1$: só o custo muda com $N$
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{8. Fusão por colisão perfeitamente inelástica}
+\begin{columns}
+\begin{column}{0.36\textwidth}
+\centering\figura{fis_fusao}{0.8\textheight}
+\end{column}
+\begin{column}{0.64\textwidth}
+\begin{lstlisting}[basicstyle=\ttfamily\tiny]
+/* src/nbody.c: raio de esfera de rocha (3000 kg/m^3) */
+return x * cbrt(3.0 * m / (4.0 * PI * NBODY_RHO));
+/* nbody_merge: soma por grupo de corpos que se tocaram */
+mt[root] += b->m[i];
+sx[root] += b->m[i] * b->x[i];
+svx[root] += b->m[i] * b->vx[i];
+/* um corpo no centro de massa, momento conservado */
+b->m[w] = mt[i];
+b->x[w] = sx[i] / mt[i];
+b->vx[w] = svx[i] / mt[i];
+\end{lstlisting}
+\footnotesize
+\begin{itemize}
+\item Feito nos dois programas (\code{NBODY\_MERGE=1}), híbrido bit a bit igual ao sequencial; energia cinética perdida
+\item Em 2D as colisões são muito mais frequentes: com o raio real, 1000 corpos viram 1 em 11\,h
+\item $N$ cai durante a execução: trabalho e divisão entre processos mudam a cada passo
+\item Ficou fora das medições (suavização $\varepsilon$ no lugar); segue opcional na demonstração (\code{make view})
+\item Com a entrada fixada, o que resta é o custo $O(N^2)$ das forças: é ele que paralelizamos
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{9. Do custo $O(N^2)$ à paralelização híbrida}
+\begin{columns}
+\begin{column}{0.52\textwidth}
+\small
+\begin{itemize}
+\item \code{gprof} ($N = 5000$): \textbf{\gprofForcas\,\%} do tempo em \code{nbody\_forces}; dobrar $N$ multiplica o tempo por $4{,}02$
+\item Laço interno em $j < i$ e $j > i$, sem desvio: $1{,}54\times$, mesma ordem de soma
+\item Blocos contíguos de $N/P$ corpos por processo, divididos entre $T$ threads
+\item Cada passo: \code{MPI\_Allgatherv} de \code{x} e \code{y} ($16N$ bytes); massas enviadas uma vez
+\item Cálculo $\propto N^2/P$, comunicação $\propto N$
+\item MPI fora das regiões paralelas (\code{MPI\_THREAD\_FUNNELED}); saída bit a bit igual à sequencial para todo $P \times T$
+\end{itemize}
+\end{column}
+\begin{column}{0.46\textwidth}
 \begin{tikzpicture}[blk/.style={draw, minimum width=1.3cm, minimum height=0.6cm, font=\scriptsize},
-  >=Stealth, scale=0.95, every node/.style={transform shape}]
+  >=Stealth, scale=0.9, every node/.style={transform shape}]
 \foreach \p/\c in {0/blue!25, 1/orange!35, 2/green!30, 3/red!25} {
   \node[blk, fill=\c] (b\p) at (\p*1.4, 2.6) {P\p};
 }
@@ -105,193 +278,58 @@
 \end{columns}
 \end{frame}
 
-\begin{frame}[fragile]{3. Implementação híbrida}
-\begin{lstlisting}
-for (long step = 0; step < n_steps; step++) {
-    MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.x, counts, displs,
-                   MPI_DOUBLE, MPI_COMM_WORLD);
-    MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DOUBLE, b.y, counts, displs,
-                   MPI_DOUBLE, MPI_COMM_WORLD);
-    #pragma omp parallel
-    {   /* sub-bloco da thread dentro do bloco do processo */
-        nbody_forces(&b, first + t_first, t_count, ax + t_first, ay + t_first);
-        #pragma omp barrier
-        nbody_update(&b, first + t_first, t_count, ax + t_first, ay + t_first, dt);
-    }
-}
-\end{lstlisting}
-\begin{itemize}
-\item Processo 0 lê e valida; um \code{MPI\_Bcast} do estado inicial; \code{MPI\_Gatherv} no fim
-\item MPI só fora das regiões paralelas: \code{MPI\_THREAD\_FUNNELED}
-\item Saída bit a bit igual à sequencial para qualquer $P \times T$ (testada e conferida por SHA-256)
-\item Mapeamento: \code{mpirun --map-by slot:PE=}$T$ \code{--bind-to core} (uma thread por núcleo físico)
-\end{itemize}
-\end{frame}
-
-\begin{frame}{Metodologia}
-\begin{itemize}
-\item Kit \code{make bench}, igual nos três ambientes; só $P \times T \le$ núcleos físicos
-\item Varredura $N = 256 \dots 65536$ + cenários \code{l1}, \code{l2}, \code{l3}, \code{ram} pelas caches da máquina
-\item Mesmo trabalho em toda execução ($\approx 10^9$ interações); mediana de 3 repetições
-\item Tempo do laço separado em cálculo e comunicação; contadores \code{perf} (L1d, LLC, IPC)
-\item Micro-benchmark do \code{MPI\_Allgatherv} (4\,KiB a 4\,MiB)
-\end{itemize}
-\medskip
-\centering\small
-\begin{tabular}{llccl}
-\toprule
-Ambiente & CPU & Núcleos físicos & L3 & Clock máx. \\
-\midrule
-A & \envAmodelo & \envAnucleos & \envAltres & \envAghz\,GHz \\
-B & \envBmodelo & \envBnucleos & \envBltres & \envBghz\,GHz \\
-C & \envCmodelo & \envCnucleos & \envCltres & \envCghz\,GHz \\
-\bottomrule
-\end{tabular}
-\end{frame}
-
-\begin{frame}{4. Resultados no ambiente A (\envAnucleos{} núcleos)}
+\begin{frame}{10. Metodologia e speedup nos três ambientes}
+\centering
 \begin{columns}
-\begin{column}{0.55\textwidth}
-\centering\figura{A_speedup}{0.62\textheight}
-\end{column}
-\begin{column}{0.43\textwidth}
-\begin{itemize}
-\item $N = \envAnMin$: $S_p = \envAsPeq$ ($E_p = \envAePeq\,\%$)
-\item $N = \envAnMax$: $S_p = \envAsGrande$ ($E_p = \envAeGrande\,\%$)
-\item A partir de alguns milhares de corpos, o speedup se aproxima do número de núcleos
-\end{itemize}
-\end{column}
-\end{columns}
-\end{frame}
-
-\begin{frame}{Custo da comunicação e speedup}
-\begin{columns}
-\begin{column}{0.5\textwidth}
-\centering\figura{A_comm}{0.55\textheight}
-\end{column}
-\begin{column}{0.5\textwidth}
-\centering\figura{A_allgather}{0.55\textheight}
-\end{column}
+\begin{column}{0.33\textwidth}\centering\figuraw{A_speedup}{\linewidth}\par\scriptsize A (\envAnucleos{} núcleos)\end{column}
+\begin{column}{0.33\textwidth}\centering\ifnum\envBpresente=1 \figuraw{B_speedup}{\linewidth}\else\pendente{B}\fi\par\scriptsize B (\envBnucleos{} núcleos)\end{column}
+\begin{column}{0.33\textwidth}\centering\ifnum\envCpresente=1 \figuraw{C_speedup}{\linewidth}\else\pendente{C}\fi\par\scriptsize C (\envCnucleos{} núcleos)\end{column}
 \end{columns}
 \begin{itemize}\small
-\item Comunicação (MPI puro): \envAcommPeq\,\% com $N=\envAnMin$ $\rightarrow$ \envAcommGrande\,\% com $N=\envAnMax$
-\item \code{MPI\_Allgatherv}: \envAagLat\,$\mu$s + bytes / \envAagBanda\,GB/s; com $N=\envAnMin$, só \envAagPeq{} dos \envAcommPassoPeq\,$\mu$s de comunicação por passo são transferência: o resto é \textbf{espera} no ponto de sincronização
+\item A: \envAmodelo{} (\envAghz\,GHz); B: \envBmodelo{} (\envBghz\,GHz); C: \envCmodelo{} (\envCghz\,GHz)
+\item Kit \code{make bench} igual nos três; $P \times T \le$ núcleos físicos; $N = 256 \dots 65536$; mediana de 3 repetições
+\item $N$ grande: $S_p$ = \envAsGrande{} (A), \envBsGrande{} (B), \envCsGrande{} (C); $N$ pequeno: \envAsPeq, \envBsPeq, \envCsPeq
 \end{itemize}
 \end{frame}
 
-\begin{frame}{Efeitos de cache}
-\begin{columns}
-\begin{column}{0.48\textwidth}
-\centering\figura{A_perf}{0.72\textheight}
-\end{column}
-\begin{column}{0.50\textwidth}
+\begin{frame}{11. Custo da comunicação}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}\centering\figura{C_comm}{0.42\textheight}\par\scriptsize Ambiente C\end{column}
+\begin{column}{0.5\textwidth}\centering\figura{A_allgather}{0.42\textheight}\par\scriptsize \code{MPI\_Allgatherv} isolado (A)\end{column}
+\end{columns}
+\medskip
 \begin{itemize}\small
-\item $24N$ bytes lidos por interação de $i$: L1d até $N \approx \envAnLum$, L3 até $N \approx \envAnLtres$
-\item Falhas de L1d: \envAlumAntes\,\% $\rightarrow$ \envAlumDepois\,\% ao passar a L1d
-\item Acima da L3 ($N = \envAnRam$): falhas LLC \envAllcRam\,\%, IPC \envAipcMed{} $\rightarrow$ \envAipcRam
-\item Com 2 núcleos, acima da L3: \textbf{OpenMP \envAsRamOmp{}} contra \textbf{MPI \envAsRamMpi}
-\item Cada processo MPI guarda sua cópia das posições: duas cópias disputam a L3 (falhas LLC \envAllcRamOmp\,\% $\rightarrow$ \envAllcRamMpi\,\%)
+\item $N$ fixo: cálculo $N^2/P$, troca sempre $16N$ bytes: a fração de comunicação \textbf{cresce com $P$} (C: \envCcommPeq\,\% com 6 processos e $N=\envCnMin$)
+\item \code{MPI\_Allgatherv}: \envAagLat\,$\mu$s + bytes / \envAagBanda\,GB/s; com $N$ pequeno o tempo é latência e \textbf{espera} na sincronização de cada passo
+\item $N$ $4\times$ maior: cálculo $16\times$ maior, a comunicação cai a poucos por cento
 \end{itemize}
-\end{column}
-\end{columns}
 \end{frame}
 
-\ifnum\envBpresente=1
-\begin{frame}{5. Ambientes B e C: speedup com mais núcleos}
+\begin{frame}{12. Cache: OpenMP, MPI e híbrido}
 \begin{columns}
-\begin{column}{0.5\textwidth}\centering\figura{B_speedup}{0.5\textheight}\par\small Ambiente B (\envBnucleos{} núcleos)\end{column}
-\begin{column}{0.5\textwidth}\centering\ifnum\envCpresente=1 \figura{C_speedup}{0.5\textheight}\par\small Ambiente C (\envCnucleos{} núcleos)\else\pendente{Ambiente C (\envCmodelo).}\fi\end{column}
-\end{columns}
-\medskip
+\begin{column}{0.5\textwidth}\centering\figura{C_modes}{0.55\textheight}\par\scriptsize Ambiente C, 6 núcleos\end{column}
+\begin{column}{0.5\textwidth}
 \small
 \begin{itemize}
-\item B: $S_p$ de \envBsPeq{} ($N=\envBnMin$) a \textbf{\envBsGrande} ($N=\envBnMax$, $E_p=\envBeGrande\,\%$)
-\item C: $S_p$ de \envCsPeq{} ($N=\envCnMin$) a \textbf{\envCsGrande} ($N=\envCnMax$, $E_p=\envCeGrande\,\%$); o turbo do i7 baixa o clock com 6 núcleos ativos
-\end{itemize}
-\end{frame}
-
-\begin{frame}{Comunicação com mais processos}
-\begin{columns}[T]
-\begin{column}{0.48\textwidth}\centering\figura{C_comm}{0.42\textheight}\par\scriptsize Ambiente C\end{column}
-\begin{column}{0.52\textwidth}\centering\scriptsize
-MPI puro: comunicação (\%) e speedup\par\smallskip
-\resizebox{\linewidth}{!}{\input{../report/generated/tab_comm_p}}
-\end{column}
-\end{columns}
-\medskip
-\small
-\begin{itemize}
-\item $N$ fixo: cálculo por processo $N^2/P$, troca sempre $16N$ bytes $\Rightarrow$ a fração \textbf{cresce com $P$} (C: \envCcommPeq\,\% com 6 processos e $N=\envCnMin$)
-\item $N$ $4\times$ maior: cálculo $16\times$ maior, fração de poucos por cento
-\item C, $N=\envCnMin$: \envCcommPassoPeq\,$\mu$s de comunicação por passo $\approx$ \envCagPeq\,$\mu$s da troca isolada (latência)
-\end{itemize}
-\end{frame}
-
-\begin{frame}{OpenMP, MPI e híbrido com 6 núcleos (ambiente C)}
-\begin{columns}
-\begin{column}{0.55\textwidth}\centering\figura{C_modes}{0.52\textheight}\end{column}
-\begin{column}{0.45\textwidth}
-\small
-\begin{itemize}
-\item $N$ pequeno: \textbf{MPI puro} vence (\envCsPeqMpi{} contra \envCsPeqOmp{} do OpenMP): o OpenMP abre uma região paralela e passa por uma barreira a cada passo
-\item B, $N=\envBnMin$: passo OpenMP de \envBpassoPeqOmp\,$\mu$s contra \envBpassoPeqSeq\,$\mu$s do sequencial
-\item $N$ intermediário: as três formas ficam próximas
-\item Acima da L3: \textbf{OpenMP e híbrido} com poucos processos à frente (próximo slide)
+\item $N$ pequeno: \textbf{MPI puro} vence (\envCsPeqMpi{} contra \envCsPeqOmp{} do OpenMP): região paralela e barreira a cada passo
+\item $24N$ bytes lidos por corpo $i$: L1d até $N \approx \envAnLum$, L3 até $N \approx \envAnLtres$ (A)
+\item Cada processo MPI guarda todas as posições: $P \cdot 24N$ bytes disputam a L3
+\item Acima da L3: \textbf{OpenMP} \envCsRamOmp{} contra MPI \envCsRamMpi{} (C); falhas LLC \envBllcRamOmp\,\% contra \envBllcRamMpi\,\% (B)
 \end{itemize}
 \end{column}
 \end{columns}
 \end{frame}
 
-\begin{frame}{Cópias das posições na L3 (ambientes A, B e C)}
-\begin{columns}[T]
-\begin{column}{0.40\textwidth}
-\small
-\begin{itemize}
-\item Cada processo MPI guarda as posições de todos os corpos: $P$ processos ocupam $P \cdot 24N$ bytes da L3
-\item O speedup cai quando $P \cdot 24N$ passa da L3
-\item C, \code{ram}: OpenMP \envCsRamOmp{} contra MPI \envCsRamMpi
-\item B: falhas LLC \envBllcRamOmp\,\% (OpenMP) contra \envBllcRamMpi\,\% (MPI)
-\end{itemize}
-\end{column}
-\begin{column}{0.60\textwidth}
+\begin{frame}{13. Comparação e conclusões}
 \centering\tiny
-\resizebox{\linewidth}{!}{\input{../report/generated/tab_copias}}
-\end{column}
-\end{columns}
-\end{frame}
-\else
-\begin{frame}{Ambientes B e C: escalabilidade com $P$}
-\pendente{Resultados dos ambientes B (\envBmodelo) e C (\envCmodelo) ainda não recebidos; \code{make slides} preenche estes slides.}
-\end{frame}
-\fi
-
-\begin{frame}{Comparação entre os ambientes}
-\centering\scriptsize
 \input{../report/generated/tab_comparacao}
-\par\medskip\raggedright\small
+\par\smallskip\raggedright\footnotesize
 \begin{itemize}
-\item Ciclos por interação: \envAciclosPerf{} (A) e \envBciclosPerf{} (B) pelos contadores, $\approx$\envCciclosClock{} (C) pelo clock: mesma família de núcleos, laço limitado pelo cálculo
-\item A diferença entre as máquinas vem do clock e do número de núcleos
-\end{itemize}
-\end{frame}
-
-\begin{frame}{Demonstração}
-\begin{itemize}
-\item \code{make view}: nuvem fria de 1000 corpos calculada por \code{nbody\_hybrid} ($P = 2$, $T = 1$), mostrada pelo visualizador em Python
-\item Opcional \code{NBODY\_MERGE=1}: colisões perfeitamente inelásticas, corpos que se tocam se fundem (massa e momento conservados)
-\item O colapso forma um corpo central dominante, com corpos menores em órbita ou ejetados
-\item O visualizador não tem física: cada quadro é uma execução do programa em C
-\end{itemize}
-\end{frame}
-
-\begin{frame}{Conclusões}
-\begin{itemize}
-\item O cálculo das forças, $O(N^2)$, é o gargalo e é a parte paralelizada
-\item Blocos por processo + threads por bloco + \code{MPI\_Allgatherv} de $16N$ bytes por passo; saída idêntica à sequencial
-\item A comunicação pesa para $N$ pequeno (passo curto, sincronização por passo) e some para $N$ grande: o speedup se aproxima do número de núcleos
-\item Mais processos (B e C): speedup \envBsGrande{} com 4 núcleos e \envCsGrande{} com 6; a fração de comunicação cresce com $P$
-\item Acima da L3, o OpenMP usa melhor a cache compartilhada: um processo MPI por nó com threads OpenMP
-\item Cerca de 8 ciclos por interação nos três ambientes: a diferença vem do clock e do número de núcleos
+\item Física: nuvem aleatória com $Q = 0{,}1$ para todo $N$; fusão e arranjos ordenados fora das medições
+\item O cálculo $O(N^2)$ é o gargalo; \code{MPI\_Allgatherv} de $16N$ bytes por passo; saída idêntica à sequencial
+\item A comunicação pesa para $N$ pequeno e cresce com $P$; some para $N$ grande: speedup \envBsGrande{} com 4 núcleos e \envCsGrande{} com 6
+\item Acima da L3, o OpenMP usa melhor a cache compartilhada: um processo MPI por nó com threads
+\item Cerca de 8 ciclos por interação nos três ambientes: a diferença vem do clock e dos núcleos
 \end{itemize}
 \end{frame}
 

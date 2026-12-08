@@ -39,8 +39,13 @@
 #   report         report-data, then pdflatex twice on report/relatorio-nbody.tex;
 #                  the PDF is Simulação-Paralela-de-N-Corpos-com-MPI-e-OpenMP.pdf
 #                  in report/.
-#   slides         report-data, then pdflatex twice on slides/apresentacao.tex (Beamer,
-#                  same macros and charts as the report); the PDF is
+#   physics-figures  runs tools/physics_figures.py (needs nbody_seq): charts of the
+#                  initial conditions (random disk, ring, virial ratio, collapse,
+#                  merging) as report/figures/fis_*.pdf; rebuilt only when the
+#                  script, the generator or nbody_seq change (about one minute).
+#   slides         report-data and physics-figures, then pdflatex twice on
+#                  slides/apresentacao.tex (Beamer, same macros and charts as the
+#                  report); the PDF is
 #                  Apresentação-N-Corpos-MPI-OpenMP.pdf in slides/.
 #   dist           packs every file tracked by git into nbody-mpi-openmp.tar.gz
 #                  (top directory nbody-mpi-openmp/), which builds and tests
@@ -148,7 +153,14 @@ report: report-data
 
 SLIDES_PDF := Apresentação-N-Corpos-MPI-OpenMP.pdf
 
-slides: report-data
+PHYSICS_FIG := report/figures/fis_fusao.pdf
+
+$(PHYSICS_FIG): tools/physics_figures.py tools/gen_input.py nbody_seq
+	python3 tools/physics_figures.py --out report/figures
+
+physics-figures: $(PHYSICS_FIG)
+
+slides: report-data physics-figures
 	cd slides && for i in 1 2; do pdflatex -interaction=nonstopmode -halt-on-error apresentacao.tex > /dev/null || { tail -20 apresentacao.log; exit 1; }; done
 	mv slides/apresentacao.pdf "slides/$(SLIDES_PDF)"
 
@@ -158,4 +170,4 @@ dist:
 clean:
 	rm -rf build nbody_seq nbody_hybrid nbody_hybrid_asan nbody_seq_pg allgather_bench gmon.out
 
-.PHONY: all test asan allgather-bench bench bench-quick plots view report-data report slides dist profile clean
+.PHONY: all test asan allgather-bench bench bench-quick plots view report-data report physics-figures slides dist profile clean
